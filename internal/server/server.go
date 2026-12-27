@@ -296,11 +296,9 @@ func (s *Server) console(w http.ResponseWriter, r *http.Request) {
 	}
 	// Non-blocking, so this fails instead of hanging when nobody reads the
 	// FIFO or it doesn't exist.
-	var in io.Writer = io.Discard
-	if f, err := os.OpenFile(inPath, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
-		defer f.Close()
-		in = f
-	}
+	in := &fifoWriter{path: inPath}
+	defer in.Close()
+	running := in.open()
 
 	io.Copy(io.Discard, r.Body) // so a request body isn't taken for keystrokes
 	conn, buf, err := upgrade(w, api.ConsoleUpgrade)
@@ -308,7 +306,7 @@ func (s *Server) console(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer conn.Close()
-	if in == io.Discard {
+	if !running {
 		fmt.Fprintf(conn, "[output only: %s is stopped]\r\n", name)
 	}
 	slog.Info("console attached", "box", name)
@@ -336,5 +334,50 @@ func (s *Server) console(w http.ResponseWriter, r *http.Request) {
 		} else if err != nil {
 			return
 		}
+	}
+}
+
+// fifoWriter writes console input to a box's input FIFO, opening it lazily
+// and reopening after EPIPE if the box restarts. Writes while stopped are
+// discarded so the console stays attached.
+type fifoWriter struct {
+	path string
+	f    *os.File
+}
+
+func (w *fifoWriter) open() bool {
+	if w.f != nil {
+		return true
+	}
+	f, err := os.OpenFile(w.path, os.O_WRONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return false
+	}
+	w.f = f
+	return true
+}
+
+func (w *fifoWriter) Write(p []byte) (int, error) {
+	for range 2 {
+		if !w.open() {
+			return len(p), nil
+		}
+		n, err := w.f.Write(p)
+		if err == nil {
+			return n, nil
+		}
+		if errors.Is(err, syscall.EPIPE) {
+			w.Close()
+			continue
+		}
+		return len(p), nil
+	}
+	return len(p), nil
+}
+
+func (w *fifoWriter) Close() {
+	if w.f != nil {
+		w.f.Close()
+		w.f = nil
 	}
 }
