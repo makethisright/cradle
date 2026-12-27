@@ -9,7 +9,16 @@ import (
 func TestMeasure(t *testing.T) {
 	proc, vol := t.TempDir(), t.TempDir()
 	os.WriteFile(filepath.Join(proc, "loadavg"), []byte("0.52 0.31 0.10 2/345 6789\n"), 0o644)
-	os.WriteFile(filepath.Join(proc, "meminfo"), []byte("MemTotal:        4000 kB\nMemFree:  100 kB\nMemAvailable:    1000 kB\n"), 0o644)
+	os.WriteFile(filepath.Join(proc, "meminfo"), []byte(
+		"MemTotal:        4000 kB\n"+
+			"MemFree:          100 kB\n"+
+			"MemAvailable:    1000 kB\n"+
+			"Buffers:           50 kB\n"+
+			"Cached:           800 kB\n"+
+			"Shmem:             20 kB\n"+
+			"SReclaimable:     150 kB\n"+
+			"Balloon:         2000 kB\n",
+	), 0o644)
 	cfg := filepath.Join(t.TempDir(), "config.json")
 	os.WriteFile(cfg, []byte(`{"volumes":["`+vol+`"]}`), 0o644)
 
@@ -17,7 +26,15 @@ func TestMeasure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.Load != [3]float64{0.52, 0.31, 0.10} || m.MemTotal != 4000<<10 || m.MemAvailable != 1000<<10 {
+	if m.Load != [3]float64{0.52, 0.31, 0.10} ||
+		m.MemTotal != 4000<<10 ||
+		m.MemAvailable != 1000<<10 ||
+		m.MemFree != 100<<10 ||
+		m.MemBuffers != 50<<10 ||
+		m.MemCached != 800<<10 ||
+		m.MemShmem != 20<<10 ||
+		m.MemSReclaimable != 150<<10 ||
+		m.MemBalloon != 2000<<10 {
 		t.Errorf("got %+v", m)
 	}
 	for _, d := range []string{"root", "data"} {

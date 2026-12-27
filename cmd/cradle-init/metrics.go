@@ -33,7 +33,7 @@ func measure(proc, cfgPath string) (api.Metrics, error) {
 			return m, fmt.Errorf("loadavg: %w", err)
 		}
 	}
-	if m.MemTotal, m.MemAvailable, err = memInfo(proc + "/meminfo"); err != nil {
+	if err := readMemInfo(proc+"/meminfo", &m); err != nil {
 		return m, err
 	}
 	m.Disks = map[string]api.Disk{}
@@ -52,14 +52,15 @@ func measure(proc, cfgPath string) (api.Metrics, error) {
 	return m, nil
 }
 
-// memInfo returns MemTotal and MemAvailable from a meminfo file, in bytes.
-func memInfo(path string) (total, avail uint64, err error) {
+// readMemInfo populates memory fields on m from a meminfo file, in bytes.
+// MemTotal and MemAvailable are required; breakdown fields are optional.
+func readMemInfo(path string, m *api.Metrics) error {
 	f, err := os.Open(path)
 	if err != nil {
-		return 0, 0, err
+		return err
 	}
 	defer f.Close()
-	found := 0
+	var gotTotal, gotAvail bool
 	s := bufio.NewScanner(f)
 	for s.Scan() {
 		// "MemTotal:       16303428 kB"
@@ -67,26 +68,37 @@ func memInfo(path string) (total, avail uint64, err error) {
 		var dst *uint64
 		switch key {
 		case "MemTotal":
-			dst = &total
+			dst, gotTotal = &m.MemTotal, true
 		case "MemAvailable":
-			dst = &avail
+			dst, gotAvail = &m.MemAvailable, true
+		case "MemFree":
+			dst = &m.MemFree
+		case "Buffers":
+			dst = &m.MemBuffers
+		case "Cached":
+			dst = &m.MemCached
+		case "SReclaimable":
+			dst = &m.MemSReclaimable
+		case "Shmem":
+			dst = &m.MemShmem
+		case "Balloon": // since Linux 6.16
+			dst = &m.MemBalloon
 		default:
 			continue
 		}
 		kb, err := strconv.ParseUint(strings.TrimSuffix(strings.TrimSpace(rest), " kB"), 10, 64)
 		if err != nil {
-			return 0, 0, fmt.Errorf("meminfo %s: %w", key, err)
+			return fmt.Errorf("meminfo %s: %w", key, err)
 		}
 		*dst = kb << 10
-		found++
-		if found == 2 {
-			break
-		}
 	}
-	if found != 2 {
-		return 0, 0, fmt.Errorf("%s: no MemTotal or MemAvailable", path)
+	if err := s.Err(); err != nil {
+		return err
 	}
-	return total, avail, s.Err()
+	if !gotTotal || !gotAvail {
+		return fmt.Errorf("%s: no MemTotal or MemAvailable", path)
+	}
+	return nil
 }
 
 func disk(path string) (api.Disk, error) {

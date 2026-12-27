@@ -333,6 +333,21 @@ func checkMetrics(m api.Metrics) error {
 	if m.MemAvailable > m.MemTotal {
 		return fmt.Errorf("metrics: %d bytes available of %d", m.MemAvailable, m.MemTotal)
 	}
+	for _, field := range []struct {
+		name string
+		val  uint64
+	}{
+		{"free", m.MemFree},
+		{"buffers", m.MemBuffers},
+		{"cached", m.MemCached},
+		{"reclaimable slab", m.MemSReclaimable},
+		{"shared", m.MemShmem},
+		{"balloon", m.MemBalloon},
+	} {
+		if field.val > m.MemTotal {
+			return fmt.Errorf("metrics: %d bytes %s of %d", field.val, field.name, m.MemTotal)
+		}
+	}
 	for name, d := range m.Disks {
 		if name != "root" && name != "data" {
 			return fmt.Errorf("metrics: unknown disk %q", name)

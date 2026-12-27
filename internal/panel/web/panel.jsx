@@ -107,6 +107,54 @@ const formatBytes = (n) => {
 const pctOf = (used, total) => (total > 0 ? Math.min(100, Math.max(0, Math.round((used / total) * 100))) : 0);
 const metricTone = (pct) => (pct >= 90 ? "alert" : pct >= 70 ? "caution" : "accent");
 
+// memBreakdown splits a box's memory like htop does. Used is what nothing else
+// accounts for. Shared (tmpfs) can't be reclaimed, so like in htop it counts
+// towards the total in use. The balloon is memory the host took back while the
+// box was idle. Guests that report no breakdown only have used.
+function memBreakdown(m) {
+  const total = m.mem_total ?? 0;
+  const avail = m.mem_available ?? 0;
+  const detailed = !!(m.mem_free || m.mem_cached);
+  let left = total;
+  const take = (bytes) => {
+    const taken = Math.min(left, Math.max(0, bytes));
+    left -= taken;
+    return taken;
+  };
+  const free = take(detailed ? m.mem_free ?? 0 : avail);
+  const balloon = take(m.mem_balloon ?? 0);
+  const shared = take(m.mem_shmem ?? 0);
+  const buffers = take(m.mem_buffers ?? 0);
+  const cache = take((m.mem_cached ?? 0) - (m.mem_shmem ?? 0) + (m.mem_sreclaimable ?? 0));
+  const inUse = left + shared;
+  const pct = pctOf(inUse, total);
+  const parts = [
+    { key: "used", label: "Used", bytes: left },
+    { key: "shared", label: "Shared", bytes: shared },
+    { key: "buffers", label: "Buffers", bytes: buffers },
+    { key: "cache", label: "Cache", bytes: cache },
+    { key: "balloon", label: "Balloon", bytes: balloon },
+    { key: "free", label: "Free", bytes: free },
+  ].filter((p) => p.bytes > 0);
+  return { total, avail, inUse, detailed, parts, pct, tone: metricTone(pct) };
+}
+
+const memTitle = (mem) => [
+  `Memory ${formatBytes(mem.inUse)} / ${formatBytes(mem.total)}`,
+  ...(mem.detailed ? mem.parts.map((p) => `${p.label} ${formatBytes(p.bytes)}${p.key === "balloon" ? " (returned to the host until the box needs it)" : ""}`) : []),
+  `Available ${formatBytes(mem.avail)}`,
+].join("\n");
+
+function MemBar({ mem, compact = false }) {
+  return (
+    <span className={`seg-bar${compact ? " seg-bar--compact" : ""}`} aria-hidden="true">
+      {mem.parts.filter((p) => p.key !== "free").map((p) => (
+        <span key={p.key} className={`seg-bar__${p.key}`} style={{ width: `${(p.bytes / mem.total) * 100}%` }} />
+      ))}
+    </span>
+  );
+}
+
 // boxMetrics summarizes live metrics for a box node.
 function boxMetrics(node) {
   const m = node.metrics;
@@ -114,8 +162,7 @@ function boxMetrics(node) {
   const cpus = Math.max(1, Number(node.settings?.find((s) => s.key === "CPU")?.value) || 1);
   const load1 = m.load?.[0] ?? 0;
   const loadPct = Math.min(100, Math.round((load1 / cpus) * 100));
-  const memUsed = Math.max(0, (m.mem_total ?? 0) - (m.mem_available ?? 0));
-  const memPct = pctOf(memUsed, m.mem_total ?? 0);
+  const mem = memBreakdown(m);
   const disks = Object.entries(m.disks ?? {})
     .sort(([a], [b]) => (a === "root" ? -1 : b === "root" ? 1 : a.localeCompare(b)))
     .map(([name, d]) => {
@@ -125,7 +172,7 @@ function boxMetrics(node) {
     });
   return {
     load: { value: load1.toFixed(2), all: (m.load ?? []).map((x) => x.toFixed(2)).join(" / "), pct: loadPct, tone: metricTone(loadPct) },
-    mem: { used: memUsed, total: m.mem_total ?? 0, pct: memPct, tone: metricTone(memPct) },
+    mem,
     disks,
     root: disks.find((d) => d.name === "root"),
   };
@@ -161,9 +208,9 @@ function GraphNode({ data: node }) {
               <span className="node__stat-row"><span>LD</span><strong>{m.load.value}</strong></span>
               <span className="node__stat-bar"><span style={{ width: `${m.load.pct}%` }} /></span>
             </span>
-            <span className={`node__stat node__stat--${m.mem.tone}`} title={`Memory ${formatBytes(m.mem.used)} / ${formatBytes(m.mem.total)}`}>
+            <span className={`node__stat node__stat--${m.mem.tone}`} title={memTitle(m.mem)}>
               <span className="node__stat-row"><span>MEM</span><strong>{m.mem.pct}%</strong></span>
-              <span className="node__stat-bar"><span style={{ width: `${m.mem.pct}%` }} /></span>
+              <MemBar mem={m.mem} compact />
             </span>
             {m.root ? (
               <span className={`node__stat node__stat--${m.root.tone}`} title={`Disk ${formatBytes(m.root.used)} / ${formatBytes(m.root.size)}`}>
@@ -1602,14 +1649,30 @@ const Edges = ({ title, edges, end }) => {
 function BoxMetrics({ node }) {
   const m = boxMetrics(node);
   if (!m) return null;
+  const { mem } = m;
   return (
     <section className="details__section">
       <h3 className="cy-mark">Metrics</h3>
       <div className="box-metrics">
-        <div title={`1m / 5m / 15m: ${m.load.all}`}>
+        <div className="box-metric" title={`1m / 5m / 15m: ${m.load.all}`}>
           <Metric label="Load" value={m.load.value} percent={m.load.pct} tone={m.load.tone} />
+          <span className="box-metric__sub">{m.load.all}</span>
         </div>
-        <Metric label="Memory" value={`${formatBytes(m.mem.used)} / ${formatBytes(m.mem.total)}`} percent={m.mem.pct} tone={m.mem.tone} />
+        <div className={`box-metric box-metric--${mem.tone}`} title={memTitle(mem)}>
+          <div className="cy-metric">
+            <span>Memory</span>
+            <MemBar mem={mem} />
+            <span className="cy-metric__value">{formatBytes(mem.inUse)} / {formatBytes(mem.total)}</span>
+          </div>
+          {mem.detailed ? (
+            <div className="mem-legend">
+              {mem.parts.map((p) => (
+                <span key={p.key} className="mem-legend__item"><i className={`seg-bar__${p.key}`} />{p.label} {formatBytes(p.bytes)}</span>
+              ))}
+              <span className="mem-legend__avail">Available {formatBytes(mem.avail)}</span>
+            </div>
+          ) : null}
+        </div>
         {m.disks.map((d) => (
           <Metric key={d.name} label={d.name === "root" ? "Disk" : `${d.name} disk`} value={`${formatBytes(d.used)} / ${formatBytes(d.size)}`} percent={d.pct} tone={d.tone} />
         ))}
