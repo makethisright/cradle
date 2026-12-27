@@ -207,6 +207,9 @@ func TestGraphWithoutStates(t *testing.T) {
 	if len(g.Problems) != 2 || len(g.Nodes) != 9 {
 		t.Errorf("%s", must(json.Marshal(g)))
 	}
+	if web := g.Nodes[slices.IndexFunc(g.Nodes, func(n *Node) bool { return n.ID == "box:web" })]; !slices.Contains(web.Actions, actionStop) {
+		t.Errorf("running box without list entry should still offer stop: %v", web.Actions)
+	}
 	for _, e := range g.Edges {
 		if len(e.Problems) > 0 {
 			t.Errorf("%s", must(json.Marshal(e)))
