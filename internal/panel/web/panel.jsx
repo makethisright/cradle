@@ -288,7 +288,7 @@ function Flow() {
     select(node.id);
     const items = [];
     const actions = node.actions ?? [];
-    if (node.kind === "box" && actions.includes("stop")) {
+    if (node.kind === "box" && node.status === "running") {
       items.push({ label: "Shell", onSelect: () => runAction(node, "shell") });
     }
     for (const action of actions.filter((a) => a !== "remove")) {
@@ -403,7 +403,7 @@ const Names = ({ edge }) => {
 // Actions renders the available action icon buttons for a node.
 function Actions({ node }) {
   const { runAction } = useContext(View);
-  const actions = node.kind === "box" && node.actions?.includes("stop") ? ["shell", ...node.actions] : node.actions;
+  const actions = node.kind === "box" && node.status === "running" && node.actions ? ["shell", ...node.actions] : node.actions;
   return actions ? (
     <div className="actions">
       {actions.map((action) => {
@@ -1506,7 +1506,7 @@ function Panel() {
       }
       const node = shown.selected && graph.nodes.find((n) => n.id === shown.selected);
       if (!node?.actions) return;
-      if (e.key === "t" && node.kind === "box" && node.actions.includes("stop")) {
+      if (e.key === "t" && node.kind === "box" && node.status === "running") {
         e.preventDefault();
         shown.runAction(node, "shell");
       } else if (e.key === "e" && node.actions.includes("edit")) {
