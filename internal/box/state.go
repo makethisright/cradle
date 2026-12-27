@@ -84,7 +84,8 @@ type Defaults struct {
 //	<dir>/disks/<name>/machine-id  Record.MachineID
 //	<dir>/disks/<name>/defaults-<sha256>.json
 //	                               Record.Defaults of a root disk; never changed
-//	<dir>/disks/<name>/image.json  a copy of the whole Record, for fast reads
+//	<dir>/disks/<name>/image.json  the whole Record, for exports, and for disks
+//	                               without cradle:record
 //	<dir>/disks/<name>/reseed      a reseed `cradle reseed` asked for
 //	<dir>/run/<name>/              runtime files while running (initrd, sockets)
 //	<dir>/logs/<name>.console.log  console, across runs

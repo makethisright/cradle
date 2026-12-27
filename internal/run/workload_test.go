@@ -93,6 +93,13 @@ func workloadRunner(t *testing.T, files map[string]string) (*Runner, *fake, *fak
 	r, f := runner(t, files)
 	vm := &fakeRuntime{}
 	r.State, r.Dataset, r.Runtime = t.TempDir(), "tank/cradle", vm
+	r.Prepare = func(ctx context.Context, name string, op func(string)) (*box.Record, error) {
+		c, err := r.Load(ctx, conf.KindBox, name)
+		if err != nil {
+			return nil, err
+		}
+		return r.PrepareBox(ctx, c.Boxes[name], op)
+	}
 	return r, f, vm
 }
 
@@ -627,7 +634,7 @@ func TestImportRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	seeded(t, st.Dir, "a", `{"name":"b","image":"img:1","init":["/sbin/init"]}`)
-	imp := &Import{st: st, name: "a", created: true}
+	imp := &Import{run: &Runner{State: st.Dir, Dataset: "tank"}, st: st, name: "a", created: true}
 	if err := imp.Finish("snap", Identity{From: "b"}); err != nil {
 		t.Fatal(err)
 	}

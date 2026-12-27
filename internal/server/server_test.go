@@ -144,8 +144,14 @@ func startFakeBox(t *testing.T, rt driver.Runtime) *Server {
 	return s
 }
 
+// writeImageRecord makes rec the record of a disk that has none in ZFS.
 func writeImageRecord(t *testing.T, s *Server, name string, rec box.Record) string {
 	t.Helper()
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "zfs"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	dir := filepath.Join(s.Run.State, "disks", name)
 	os.MkdirAll(dir, 0o755)
 	data, _ := json.Marshal(rec)

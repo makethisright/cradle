@@ -108,6 +108,7 @@ func daemon(o daemonOptions) error {
 	slog.Info("cradle daemon starting", "version", version, "state_dir", stateDir, "socket", o.Socket)
 
 	var objs *objects.Objects
+	var rn *run.Runner
 	var done synced
 	app := fx.New(
 		fx.WithLogger(func() fxevent.Logger {
@@ -116,7 +117,7 @@ func daemon(o daemonOptions) error {
 			l.UseErrorLevel(slog.LevelDebug) // Err, Start and Stop return them
 			return l
 		}),
-		fx.Supply(o), daemonCore(), fx.Options(daemonPlugins()...), fx.Populate(&objs, &done),
+		fx.Supply(o), daemonCore(), fx.Options(daemonPlugins()...), fx.Populate(&objs, &rn, &done),
 	)
 	if err := app.Err(); err != nil {
 		return dig.RootCause(err)
@@ -137,9 +138,11 @@ func daemon(o daemonOptions) error {
 	}
 	close(done)
 
-	// Boxes are their units' business; they outlive the daemon.
+	// Boxes are their units' business; they outlive the daemon. One that waits
+	// for its disks asks the next daemon.
 	sig := <-stopped
 	slog.Info("exiting", "signal", sig.Signal)
+	rn.Close()
 	ctx, cancel = context.WithTimeout(context.Background(), app.StopTimeout())
 	defer cancel()
 	if err := app.Stop(ctx); err != nil {
@@ -169,7 +172,10 @@ func newRunner(o daemonOptions) (*run.Runner, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &run.Runner{Dir: run.Dir, State: stateDir, Dataset: o.Dataset, Runtime: rt}, nil
+	return &run.Runner{
+		Dir: run.Dir, State: stateDir, Dataset: o.Dataset, Runtime: rt,
+		Unpacks: make(chan struct{}, 2),
+	}, nil
 }
 
 func newObjects(st *state.Store, rn *run.Runner) (*objects.Objects, error) {

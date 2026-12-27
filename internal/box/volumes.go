@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -56,7 +55,7 @@ func (s Store) FillVolumes(ctx context.Context, b *Record, want []string, sizeBy
 	if !s.Exists(b.Name, Data) {
 		// Made as data.new and renamed once formatted, so a partial start leaves no raw disk.
 		s.op(api.OpVolumes)
-		log.Printf("making the data disk %s", data)
+		Logf(ctx, "making the data disk %s", data)
 		if err := s.Destroy(b.Name, nextData); err != nil {
 			return false, err
 		}
@@ -183,10 +182,10 @@ func fillVolume(ctx context.Context, srcs []source, data, path string) error {
 		break
 	}
 	if src == "" {
-		log.Printf("volume %s: new and empty", path)
+		Logf(ctx, "volume %s: new and empty", path)
 		return os.Mkdir(dst, 0o755)
 	}
-	log.Printf("volume %s: filling it from the root disk", path)
+	Logf(ctx, "volume %s: filling it from the root disk", path)
 	// VolumeDir never starts a name with ".", so this can't be a volume.
 	tmp := filepath.Join(data, ".fill-"+agent.VolumeDir(path))
 	if err := os.RemoveAll(tmp); err != nil {

@@ -28,31 +28,20 @@ const (
 	defaultDiskMB   = 50 << 10
 )
 
-// box runs b: its disk (seeded on first start), its port on the network,
+// box runs b: its disks, which the daemon prepares, its port on the network,
 // then the VM, in the foreground.
 func (r *Runner) box(ctx context.Context, c *conf.Config, b *conf.Box, sup *supervisor) error {
 	if err := r.Runtime.Available(); err != nil {
 		return fmt.Errorf("can't run VMs here: %w", err)
 	}
-	st := r.store()
-	st.Op = sup.op
-	img, err := image(ctx, st, b.Name, b.Workload, cmp.Or(b.Workload.DiskMB, defaultDiskMB))
-	if err != nil || ctx.Err() != nil {
-		return stopped(ctx, err)
-	}
-	// The data disk follows DiskSize= unless DataSize= sets its own.
-	changed, err := st.FillVolumes(ctx, img, box.Volumes(img, b.Volumes), int64(cmp.Or(b.DataMB, b.Workload.DiskMB, defaultDiskMB))<<20)
-	if changed {
-		err = errors.Join(err, st.SetRecord(img))
-	}
-	err = errors.Join(err, saveCopy(st, img), st.Tidy(b.Name))
+	img, err := r.Prepare(ctx, b.Name, sup.op)
 	if err != nil || ctx.Err() != nil {
 		return stopped(ctx, err)
 	}
 	n := c.Networks[b.Network]
 	m := machine(r.bare(b.Name), b.Workload, img)
 	if vols := img.Kept; len(vols) > 0 {
-		m.Data, m.Init.Volumes = st.DataPath(b.Name), vols
+		m.Data, m.Init.Volumes = r.store().DataPath(b.Name), vols
 	}
 	m.Addr = driver.Addr{IP: b.Address, Prefix: n.Prefix().Bits()}
 	if !n.Sealed() {
@@ -140,12 +129,17 @@ func (r *Runner) cleanup(name string) error {
 // store is where the boxes' disks, run dirs and logs live.
 func (r *Runner) store() box.Store {
 	return box.Store{Dir: r.State, Dataset: r.Dataset + "/boxes",
-		Images: box.Images{Dir: filepath.Join(r.State, "images"), Dataset: r.Dataset + "/images"}}
+		Images: box.Images{Dir: filepath.Join(r.State, "images"), Dataset: r.Dataset + "/images", Locks: &r.imageLocks, Slots: r.Unpacks}}
 }
 
 // DestroyDisks destroys the disks and files of box name, which must not run,
 // if it has any.
 func (r *Runner) DestroyDisks(name string) error {
+	unlock, err := r.lock(context.Background(), name)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	st := r.store()
 	if ok, err := st.HasDataset(name); err != nil || !ok {
 		return err
@@ -191,7 +185,7 @@ func image(ctx context.Context, st box.Store, name string, w conf.Workload, disk
 	if err != nil || why == "" {
 		return b, errors.Join(err, st.Grow(name, size))
 	}
-	log.Printf("reseeding %s: %s", name, why)
+	box.Logf(ctx, "reseeding %s: %s", name, why)
 	next := &box.Record{Name: name, Image: w.Image, Pinned: pinned, MachineID: b.MachineID, Kept: b.Kept, FillFrom: box.Prev}
 	if err := st.Reseed(ctx, next, size); err != nil {
 		if pinned == "" || ctx.Err() != nil {
@@ -200,7 +194,7 @@ func image(ctx context.Context, st box.Store, name string, w conf.Workload, disk
 		if cur, cerr := openDisk(st, name); cerr != nil || cur == nil || cur.Unfinished {
 			return nil, errors.Join(err, cerr) // the disk was replaced: the next start finishes the reseed
 		}
-		log.Printf("reseeding %s failed, starting it on %s as it is: %v", name, b.ImageID, err)
+		box.Logf(ctx, "reseeding %s failed, starting it on %s as it is: %v", name, b.ImageID, err)
 		return b, st.Grow(name, size)
 	}
 	return next, finishReseed(st, next)
@@ -323,7 +317,7 @@ func reseedWhy(ctx context.Context, st box.Store, name string, w conf.Workload, 
 	case mark == "destructive" || mark == "force" && b.FillFrom == "":
 		return "cradle reseed --force", "", nil
 	case b.FillFrom != "":
-		log.Printf("not checking whether to reseed %s: its previous disk still holds data not yet copied to its volumes", name)
+		box.Logf(ctx, "not checking whether to reseed %s: its previous disk still holds data not yet copied to its volumes", name)
 		return "", "", nil
 	case err == nil:
 		id, _, err := resolveID(ctx, w.Image)
@@ -331,7 +325,7 @@ func reseedWhy(ctx context.Context, st box.Store, name string, w conf.Workload, 
 			return "", "", err
 		}
 		if id == b.ImageID {
-			log.Printf("%s still resolves to %s; not reseeding %s", w.Image, id, name)
+			box.Logf(ctx, "%s still resolves to %s; not reseeding %s", w.Image, id, name)
 			return "", "", os.Remove(reseedPath(st, name))
 		}
 		return fmt.Sprintf("cradle reseed: %s now resolves to %s", w.Image, id), "", nil
@@ -348,7 +342,7 @@ func reseedWhy(ctx context.Context, st box.Store, name string, w conf.Workload, 
 		if w.Root == "keep" {
 			reason = "Root=keep"
 		}
-		log.Printf("Image= changed from %s to %s, but %s keeps its disk (%s); `cradle reseed --force %s` replaces it",
+		box.Logf(ctx, "Image= changed from %s to %s, but %s keeps its disk (%s); `cradle reseed --force %s` replaces it",
 			b.Image, w.Image, name, reason, name)
 		return "", "", nil
 	case w.Image != b.Image:
@@ -398,7 +392,7 @@ func moved(ctx context.Context, ref, id string) (why, pinned string) {
 		err = ctx.Err()
 	}
 	if err != nil {
-		log.Printf("can't tell what %s points to now, starting on %s: %v", ref, id, err)
+		box.Logf(ctx, "can't tell what %s points to now, starting on %s: %v", ref, id, err)
 		return "", ""
 	}
 	if now == id {
@@ -410,41 +404,21 @@ func moved(ctx context.Context, ref, id string) (why, pinned string) {
 // MarkReseed asks for the box's disk to be seeded again on its next
 // start (see reseedWhy).
 func (r *Runner) MarkReseed(name string, req api.Reseed) error {
-	st := r.store()
-	b, err := settled(st, name)
-	if err != nil {
-		return err
-	}
-	mark := ""
-	switch {
-	case req.Destructive && !req.Force:
+	if req.Destructive && !req.Force {
 		return errors.New("--destructive requires --force")
-	case req.Destructive:
-		mark = "destructive"
-	case b.FillFrom != "":
-		return fmt.Errorf("the old disk of %s still holds data not yet copied to its volumes; `cradle reseed --force --destructive %s` discards it", name, name)
-	case req.Force:
-		mark = "force"
 	}
-	return box.WriteAtomic(reseedPath(st, name), []byte(mark))
-}
-
-// settled returns the record of box name, unless a reseed of it was cut short.
-// The next start finishes that, and would take a new request for the old one.
-func settled(st box.Store, name string) (*box.Record, error) {
-	b, err := st.GetRecord(name)
-	if b == nil && err == nil {
-		b, err = box.LoadRecord(st.ImagePath(name)) // not migrated yet
-	}
-	if err != nil {
-		return nil, fmt.Errorf("%s has no disk yet: %w", name, err)
-	}
-	if _, err := os.Stat(nextPath(st, name)); err == nil || b.Unfinished {
-		return nil, fmt.Errorf("a reseed of %s hasn't finished; start it first", name)
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, err
-	}
-	return b, nil
+	return r.edit(name, func(st box.Store, b *box.Record) error {
+		mark := ""
+		switch {
+		case req.Destructive:
+			mark = "destructive"
+		case b.FillFrom != "":
+			return fmt.Errorf("the old disk of %s still holds data not yet copied to its volumes; `cradle reseed --force --destructive %s` discards it", name, name)
+		case req.Force:
+			mark = "force"
+		}
+		return box.WriteAtomic(reseedPath(st, name), []byte(mark))
+	})
 }
 
 // saveCopy writes b to its image.json.

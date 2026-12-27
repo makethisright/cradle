@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"log"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -40,7 +39,7 @@ func (s Store) Reseed(ctx context.Context, b *Record, sizeBytes int64) error {
 		s.Destroy(b.Name, next)
 		return err
 	}
-	log.Printf("carrying the SSH host keys over to %s", nextVol)
+	Logf(ctx, "carrying the SSH host keys over to %s", nextVol)
 	if err := s.mounted(b.Name, func(dirs []string) error { return carryFiles(dirs[0], dirs[1]) },
 		mount{device(root), "ro"}, mount{device(nextVol), "rw"}); err != nil {
 		s.Destroy(b.Name, next)
@@ -52,7 +51,7 @@ func (s Store) Reseed(ctx context.Context, b *Record, sizeBytes int64) error {
 	if err := rename(root, prev); err != nil {
 		return err
 	}
-	log.Printf("replaced %s; the old disk is %s until the next reseed", root, prev)
+	Logf(ctx, "replaced %s; the old disk is %s until the next reseed", root, prev)
 	return rename(nextVol, root)
 }
 

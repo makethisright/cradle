@@ -22,7 +22,7 @@ import (
 	"github.com/makethisright/cradle/internal/state"
 )
 
-// fakeHost puts a zfs on PATH whose only datasets are root disks, which
+// fakeHost puts a zfs on PATH whose only datasets are box a's and root disks, which
 // sends a box's image record as its dataset's files and receives it into
 // the new dataset's mount point, and a mount and umount that do nothing.
 // Received disks appear under box.DevDir. It returns zfs's log.
@@ -42,7 +42,7 @@ list)
 	case "$*,$last" in
 	*-r*,*/root) printf '%s\tvolume\n' "$last" ;;
 	*-r*) printf '%s\tfilesystem\n' "$last" ;;
-	*,*/root*) echo "$last" ;;
+	*,*/root* | *,*/boxes/a) echo "$last" ;;
 	*) echo "dataset does not exist" >&2; exit 1 ;;
 	esac ;;
 send)

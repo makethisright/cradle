@@ -6,13 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"log"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
@@ -27,7 +25,6 @@ import (
 //	                      property cradle:last_used is when it was last used
 //	<dataset>/<id>@base   its snapshot, which workload disks are cloned from
 //	<dir>/<id>.json       its Defaults
-//	<dir>/<id>.lock       held while a workload is seeded from it
 //
 // <id> is the image ID, the digest of the image's config, without its
 // "sha256:". It names one platform's image, never a multi-platform index.
@@ -37,6 +34,12 @@ import (
 type Images struct {
 	Dir     string
 	Dataset string
+	// Locks has one for each image by its ID, held while a workload is seeded
+	// from it, so two seeded from a new image at once unpack it only once.
+	Locks *Locks
+	// Slots limits how many images are unpacked at once to its capacity; nil
+	// doesn't.
+	Slots chan struct{}
 }
 
 // Image is what <dir>/<id>.json holds.
@@ -49,53 +52,6 @@ type Image struct {
 func (i Images) volume(id v1.Hash) string   { return i.Dataset + "/" + id.Hex }
 func (i Images) snapshot(id v1.Hash) string { return i.volume(id) + "@base" }
 func (i Images) file(id v1.Hash) string     { return filepath.Join(i.Dir, id.Hex+".json") }
-
-// lock holds id's lock until the returned func is called, so two
-// workloads seeded from a new image at once unpack it only once.
-func (i Images) lock(ctx context.Context, id v1.Hash) (func(), error) {
-	if err := os.MkdirAll(i.Dir, 0o700); err != nil {
-		return nil, err
-	}
-	f, err := os.OpenFile(filepath.Join(i.Dir, id.Hex+".lock"), os.O_RDWR|os.O_CREATE, 0o600)
-	if err != nil {
-		return nil, err
-	}
-	for {
-		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		if err == nil {
-			return func() { f.Close() }, nil
-		}
-		if err == syscall.EWOULDBLOCK {
-			err = ctx.Err()
-		}
-		if err != nil {
-			f.Close()
-			return nil, err
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-}
-
-// tryLock acquires id's lock without waiting, returning locked=false if
-// another process holds it (for example while unpacking or seeding).
-func (i Images) tryLock(id v1.Hash) (unlock func(), locked bool, err error) {
-	if err := os.MkdirAll(i.Dir, 0o700); err != nil {
-		return nil, false, err
-	}
-	f, err := os.OpenFile(filepath.Join(i.Dir, id.Hex+".lock"), os.O_RDWR|os.O_CREATE, 0o600)
-	if err != nil {
-		return nil, false, err
-	}
-	err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-	if err == nil {
-		return func() { f.Close() }, true, nil
-	}
-	f.Close()
-	if err == syscall.EWOULDBLOCK {
-		return nil, false, nil
-	}
-	return nil, false, err
-}
 
 // get returns the defaults and the zvol size of image id, unpacking img first
 // if it has to. An image is complete once its snapshot exists. Without one,
@@ -124,13 +80,24 @@ func (i Images) get(ctx context.Context, img v1.Image, id v1.Hash) (Defaults, in
 				return Defaults{}, 0, fmt.Errorf("image %s has disks cloned from it, but its defaults are gone; restore them: %w", id, err)
 			}
 		}
-		log.Printf("discarding %s, which isn't complete", vol)
+		Logf(ctx, "discarding %s, which isn't complete", vol)
 		if err := discard(vol); err != nil {
 			return Defaults{}, 0, err
 		}
 	}
 
-	log.Printf("unpacking image %s to %s", id, vol)
+	if i.Slots != nil {
+		select {
+		case i.Slots <- struct{}{}:
+			defer func() { <-i.Slots }()
+		case <-ctx.Done():
+			return Defaults{}, 0, ctx.Err()
+		}
+	}
+	if err := os.MkdirAll(i.Dir, 0o700); err != nil {
+		return Defaults{}, 0, err
+	}
+	Logf(ctx, "unpacking image %s to %s", id, vol)
 	d, size, err := unpack(ctx, img, i.Dir, vol)
 	if err != nil {
 		return Defaults{}, 0, err
@@ -236,9 +203,9 @@ func (i Images) Prune(before time.Time) ([]string, error) {
 // workload seeded from it meanwhile has cloned it first or unpacks it
 // again after.
 func (i Images) prune(id v1.Hash, before time.Time) (bool, error) {
-	unlock, ok, err := i.tryLock(id)
-	if err != nil || !ok {
-		return false, err
+	unlock, ok := i.Locks.TryLock(id.Hex)
+	if !ok {
+		return false, nil
 	}
 	defer unlock()
 	if ok, err := exists(i.volume(id)); err != nil {

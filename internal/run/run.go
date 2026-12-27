@@ -78,6 +78,16 @@ type Runner struct {
 	// Report tells the daemon what a box is doing (see supervisor); nil
 	// tells no one.
 	Report func(kind, name string, st api.State) error
+	// Prepare has the daemon ready box name's disks (see PrepareBox), and
+	// calls op as each long step begins.
+	Prepare func(ctx context.Context, name string, op func(string)) (*box.Record, error)
+
+	// The rest is for the daemon, which alone changes disks.
+
+	// Unpacks limits how many images are unpacked at once (see box.Images).
+	Unpacks    chan struct{}
+	imageLocks box.Locks
+	disks      disks
 }
 
 // Start brings kind/name up. It first clears whatever an earlier run left

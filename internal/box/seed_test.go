@@ -348,7 +348,7 @@ func TestImagesGet(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			stateDir, logPath := fakeStateZFS(t)
 			writeFile(t, filepath.Join(filepath.Dir(logPath), "mkfs.ext4"), "#!/bin/sh\n", 0o755)
-			i := Images{Dir: t.TempDir(), Dataset: "tank/images"}
+			i := Images{Dir: t.TempDir(), Dataset: "tank/images", Locks: &Locks{}}
 			for _, ds := range tc.sets {
 				zfsCreateFake(t, stateDir, ds, nil)
 			}
@@ -383,7 +383,7 @@ func TestImagesGet(t *testing.T) {
 // uses it, and what is left of images that aren't complete.
 func TestImagesPrune(t *testing.T) {
 	stateDir, _ := fakeStateZFS(t)
-	i := Images{Dir: t.TempDir(), Dataset: "tank/images"}
+	i := Images{Dir: t.TempDir(), Dataset: "tank/images", Locks: &Locks{}}
 	if pruned, err := i.Prune(time.Now()); err != nil || len(pruned) != 0 {
 		t.Fatalf("without a dataset: pruned %q, %v", pruned, err)
 	}
@@ -406,7 +406,7 @@ func TestImagesPrune(t *testing.T) {
 	add("nameless", nil, nil, "")
 	zfsCreateFake(t, stateDir, "tank/images/partial", nil)
 	writeFile(t, filepath.Join(i.Dir, "orphan.json"), "{}", 0o600)
-	unlock, err := i.lock(t.Context(), v1.Hash{Algorithm: "sha256", Hex: "locked"})
+	unlock, err := i.Locks.Lock(t.Context(), "locked")
 	if err != nil {
 		t.Fatal(err)
 	}

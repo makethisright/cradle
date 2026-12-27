@@ -1,6 +1,7 @@
 package run
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -25,21 +26,21 @@ type Export struct {
 // ExportBox snapshots box name's dataset (its disks, image record and
 // reseed state) for sending. Close destroys the snapshot.
 func (r *Runner) ExportBox(name string) (*Export, error) {
-	st := r.store()
-	b, err := settled(st, name)
+	var e *Export
+	err := r.edit(name, func(st box.Store, b *box.Record) error {
+		// zfs send leaves out the properties, so an import reads image.json.
+		if err := saveCopy(st, b); err != nil {
+			return err
+		}
+		snap := "cradle-export-" + strconv.FormatInt(time.Now().UnixNano(), 10)
+		disks, err := st.Snapshot(name, snap)
+		e = &Export{st: st, name: name, Snap: snap, disks: disks}
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
-	// zfs send leaves out the properties, so an import reads image.json.
-	if err := saveCopy(st, b); err != nil {
-		return nil, err
-	}
-	snap := "cradle-export-" + strconv.FormatInt(time.Now().UnixNano(), 10)
-	disks, err := st.Snapshot(name, snap)
-	if err != nil {
-		return nil, err
-	}
-	return &Export{st: st, name: name, Snap: snap, disks: disks}, nil
+	return e, nil
 }
 
 // Each calls fn with each stream of the export, in the order ImportBox
@@ -73,6 +74,7 @@ type Identity struct {
 // must not exist yet. If anything fails once it was made, Abort destroys
 // it.
 type Import struct {
+	run     *Runner
 	st      box.Store
 	name    string
 	created bool
@@ -85,7 +87,7 @@ func (r *Runner) ImportBox(name string) (*Import, error) {
 	} else if ok {
 		return nil, fmt.Errorf("%s already has a dataset", name)
 	}
-	return &Import{st: st, name: name}, nil
+	return &Import{run: r, st: st, name: name}, nil
 }
 
 // Receive takes one of the streams Export.Each gave.
@@ -108,6 +110,11 @@ func (i *Import) Finish(snap string, id Identity) error {
 	if !i.created {
 		return fmt.Errorf("the export has no dataset for %s", i.name)
 	}
+	unlock, err := i.run.lock(context.Background(), i.name)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	st, name := i.st, i.name
 	if err := st.DropSnapshot(name, snap); err != nil {
 		return err
@@ -158,8 +165,5 @@ func (i *Import) Abort() error {
 	if !i.created {
 		return nil
 	}
-	if ok, err := i.st.HasDataset(i.name); err != nil || !ok {
-		return err
-	}
-	return i.st.DestroyAll(i.name)
+	return i.run.DestroyDisks(i.name)
 }

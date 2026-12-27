@@ -12,10 +12,12 @@ A box uses a persistent ext4 filesystem on a sparse ZFS zvol. Each box has a ZFS
 | `<dataset>/new` | The disk a seed or reseed is making. |
 | `defaults-<sha256>.json` | The image defaults of `root` or `prev`: `mode`, command, `Env`, `WorkingDir`, `USER`, login user, `expose`, `credentials`, `keep_root` and `volumes`. |
 | `machine-id` | The box's machine ID, kept across reseeds. |
-| `image.json` | A copy of everything known about the root disk, written on each start. Changes to it are lost. |
+| `image.json` | Everything known about the root disk, written for each export. `cradle` only reads it for an import, or for a root disk without `cradle:record`. |
 | `reseed` | A reseed `cradle reseed` asked for. |
 
 The files are in the dataset's mount point, `/var/lib/cradle/disks/<name>`. Each root disk has the ZFS property `cradle:record`, with the image it came from, the SHA-256 of its defaults file, and the volumes of the data disk (`kept_volumes`). A rename moves a disk and its property together, so a reseed that is killed leaves the box with either the old disk or the new one, and the next start finishes or repeats it.
+
+Only the daemon changes disks and their files. `cradle-box@<name>` asks it to prepare the box's disks before it starts the VM, and logs what it does. The daemon works on a box's disks for one operation at a time: `cradle reseed` and `cradle export` fail while a start prepares them. It unpacks an image once, even if several boxes wait for it, and at most **2** images at a time.
 
 On a box's first start:
 
