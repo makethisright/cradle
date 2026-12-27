@@ -10,7 +10,7 @@
 # "Release v<x.y.z>" is left out of the changelog.
 set -eu
 cd "$(dirname "$0")/.."
-repo=https://github.com/makethisright/cy
+repo=https://github.com/makethisright/cradle
 
 # valid <v>: whether v is PROUD.DEFAULT.SHAME
 valid() {

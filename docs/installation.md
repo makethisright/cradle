@@ -35,7 +35,7 @@ The module configures the host for `cradle`:
 
 ```nix
 {
-  inputs.cradle.url = "github:makethisright/cy";
+  inputs.cradle.url = "github:makethisright/cradle";
 
   outputs = { nixpkgs, cradle, ... }: {
     nixosConfigurations.host = nixpkgs.lib.nixosSystem {
@@ -73,12 +73,12 @@ If `net.bridge.bridge-nf-call-iptables` is `1` (Docker and Kubernetes usually se
 
 ### Running Beside cyac
 
-`cradle` was called `cyac`, and still is on `main`. Both can run on one NixOS host. Their units, users, directories, sockets, network interfaces, nftables tables and address ranges (`10.42.0.0/16` for `cyac`, `10.44.0.0/16` for `cradle`) differ. Give `cradle` its own ZFS dataset, domain and proxy ports:
+`cradle` was called `cyac`, and still is on `main` of `makethisright/cy`. Both can run on one NixOS host. Their units, users, directories, sockets, network interfaces, nftables tables and address ranges (`10.42.0.0/16` for `cyac`, `10.44.0.0/16` for `cradle`) differ. Give `cradle` its own ZFS dataset, domain and proxy ports:
 
 ```nix
 # flake.nix
 inputs.cyacrt.url = "github:makethisright/cy/main";
-inputs.cradle.url = "github:makethisright/cy/experimental-next";
+inputs.cradle.url = "github:makethisright/cradle";
 ```
 
 ```nix
