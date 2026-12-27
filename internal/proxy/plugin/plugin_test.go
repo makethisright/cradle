@@ -343,6 +343,18 @@ func TestRemove(t *testing.T) {
 	d.must("DELETE", "/v1/grants/"+itoa(acme.ID), nil, nil)
 	d.change(core.Change{RemoveTenants: []string{"acme"}})
 
+	// Expired tokens/grants do not block tenant removal and are swept on remove.
+	d.change(core.Change{AddTenants: []string{"acme"}})
+	var tok api.Token
+	d.must("POST", "/v1/tokens", api.NewToken{Allow: api.Allow{Tenant: "acme"}}, &tok)
+	if err := d.grants.ExpireToken(tok.ID, time.Now().Add(-time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	d.change(core.Change{RemoveTenants: []string{"acme"}})
+	if toks, gs, err := d.grants.List(); err != nil || len(toks) != 0 || len(gs) != 0 {
+		t.Errorf("expired tenant grants left behind: toks=%+v gs=%+v err=%v", toks, gs, err)
+	}
+
 	d.expose(api.Expose{Ports: map[string]int{"web": 80}})
 	d.grant("oidc:alice", api.Allow{Box: "a"})
 	d.grant("oidc:alice", api.Allow{Box: "a", Port: "web"})
