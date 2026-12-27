@@ -43,8 +43,9 @@ func (r *Runner) box(ctx context.Context, c *conf.Config, b *conf.Box, sup *supe
 	// The data disk follows DiskSize= unless DataSize= sets its own.
 	changed, err := st.FillVolumes(ctx, img, box.Volumes(img, b.Volumes), int64(cmp.Or(b.DataMB, b.Workload.DiskMB, defaultDiskMB))<<20)
 	if changed {
-		err = errors.Join(err, saveImage(imagePath(st, b.Name), img))
+		err = errors.Join(err, st.SetRecord(img))
 	}
+	err = errors.Join(err, saveCopy(st, img), st.Tidy(b.Name))
 	if err != nil || ctx.Err() != nil {
 		return stopped(ctx, err)
 	}
@@ -175,90 +176,125 @@ func image(ctx context.Context, st box.Store, name string, w conf.Workload, disk
 			return nil, err
 		}
 	}
-	if err := st.Mount(name); err != nil {
+	size := int64(diskMB) << 20
+	b, err := openDisk(st, name)
+	if err != nil {
 		return nil, err
 	}
-	meta := imagePath(st, name)
-	raw, err := os.ReadFile(meta)
-	if err == nil {
-		if err := st.Recover(name); err != nil {
-			return nil, err
-		}
-		if pending, err := reseedPending(st, name); err != nil {
-			return nil, err
-		} else if pending {
-			if err := finishReseed(st, name, raw); err != nil {
-				return nil, err
-			}
-			if raw, err = os.ReadFile(meta); err != nil {
-				return nil, err
-			}
-		}
-		var b box.Record
-		if err := json.Unmarshal(raw, &b); err != nil {
-			return nil, err
-		}
-		b.Name = name // the file may be another box's, copied by hand
-		why, pinned, err := reseedWhy(ctx, st, name, w, &b)
-		if err != nil || why == "" {
-			return &b, errors.Join(err, st.Grow(name, int64(diskMB)<<20))
-		}
-		log.Printf("reseeding %s: %s", name, why)
-		next := &box.Record{Name: name, Image: w.Image, Pinned: pinned, MachineID: b.MachineID, Kept: b.Kept, FillFrom: box.Prev}
-		if err := st.Reseed(ctx, next, int64(diskMB)<<20, func() error { return saveImage(st.NextRecord(name), next) }); err != nil {
-			if pinned == "" || ctx.Err() != nil {
-				return nil, err
-			}
-			if rerr := st.Recover(name); rerr != nil {
-				return nil, errors.Join(err, rerr)
-			}
-			if pending, perr := reseedPending(st, name); pending || perr != nil {
-				return nil, errors.Join(err, perr) // the disk was replaced: the next start finishes the reseed
-			}
-			log.Printf("reseeding %s failed, starting it on %s as it is: %v", name, b.ImageID, err)
-			return &b, st.Grow(name, int64(diskMB)<<20)
-		}
-		if err := finishReseed(st, name, raw); err != nil {
-			return nil, err
-		}
-		return next, nil
-	} else if !errors.Is(err, os.ErrNotExist) {
+	if b == nil {
+		return seed(ctx, st, name, w, size)
+	}
+	if err := finishReseed(st, b); err != nil {
 		return nil, err
 	}
-	if st.Exists(name, box.Root) {
-		return nil, fmt.Errorf("%s exists but %s doesn't; destroy the zvol to reseed it, or restore the file", st.DiskPath(name), meta)
+	why, pinned, err := reseedWhy(ctx, st, name, w, b)
+	if err != nil || why == "" {
+		return b, errors.Join(err, st.Grow(name, size))
 	}
+	log.Printf("reseeding %s: %s", name, why)
+	next := &box.Record{Name: name, Image: w.Image, Pinned: pinned, MachineID: b.MachineID, Kept: b.Kept, FillFrom: box.Prev}
+	if err := st.Reseed(ctx, next, size); err != nil {
+		if pinned == "" || ctx.Err() != nil {
+			return nil, err
+		}
+		if cur, cerr := openDisk(st, name); cerr != nil || cur == nil || cur.Unfinished {
+			return nil, errors.Join(err, cerr) // the disk was replaced: the next start finishes the reseed
+		}
+		log.Printf("reseeding %s failed, starting it on %s as it is: %v", name, b.ImageID, err)
+		return b, st.Grow(name, size)
+	}
+	return next, finishReseed(st, next)
+}
+
+// seed gives box name its first disk. The machine ID can be there from a
+// start that died.
+func seed(ctx context.Context, st box.Store, name string, w conf.Workload, size int64) (*box.Record, error) {
 	if w.Image == "" {
 		return nil, fmt.Errorf("no disk yet and no Image= to seed one from")
 	}
-	b := &box.Record{Name: name, Image: w.Image, MachineID: box.NewMachineID()}
-	if err := st.Seed(ctx, b, int64(diskMB)<<20); err != nil {
+	id, err := st.MachineID(name)
+	if err != nil {
 		return nil, err
 	}
-	return b, saveImage(meta, b)
+	b := &box.Record{Name: name, Image: w.Image, MachineID: cmp.Or(id, box.NewMachineID())}
+	return b, st.Seed(ctx, b, size)
 }
 
-// reseedPending says whether NextRecord is there: a reseed of name hasn't
-// finished.
-func reseedPending(st box.Store, name string) (bool, error) {
-	_, err := os.Stat(st.NextRecord(name))
+// openDisk returns the record of box name's root disk, or nil if the box has
+// no disk yet. It first undoes what a start that died left half done.
+func openDisk(st box.Store, name string) (*box.Record, error) {
+	if err := st.Mount(name); err != nil {
+		return nil, err
+	}
+	if err := st.Recover(name); err != nil {
+		return nil, err
+	}
+	if ok, err := st.HasDisk(name, box.Root); err != nil {
+		return nil, err
+	} else if !ok {
+		return nil, neverSeeded(st, name)
+	}
+	if b, err := st.GetRecord(name); b != nil || err != nil {
+		return b, err
+	}
+	return migrate(st, name)
+}
+
+// neverSeeded fails if box name, which has no root disk, had one before.
+func neverSeeded(st box.Store, name string) error {
+	if ok, err := st.HasDisk(name, box.Data); err != nil {
+		return err
+	} else if ok {
+		return fmt.Errorf("%s has a data disk, but its root disk is gone; restore it, or destroy the data disk to start over", name)
+	}
+	if _, err := os.Stat(st.ImagePath(name)); err == nil {
+		return fmt.Errorf("%s exists, but the root disk of %s is gone; restore it, or remove the file to start over", st.ImagePath(name), name)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// migrate gives the root disk of box name its cradle:record, from the
+// image.json of a version without that, or of a disk copied by hand. A
+// next.json next to it describes the disk instead, if a reseed by such a
+// version died after it swapped the disks.
+func migrate(st box.Store, name string) (*box.Record, error) {
+	b, err := box.LoadRecord(nextPath(st, name))
+	if err == nil {
+		b.Unfinished = true
+	} else if errors.Is(err, os.ErrNotExist) {
+		b, err = box.LoadRecord(st.ImagePath(name))
+	}
 	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
+		return nil, fmt.Errorf("%s exists but %s doesn't; destroy the zvol to reseed it, or restore the file", st.DiskPath(name), st.ImagePath(name))
 	}
-	return err == nil, err
+	if err != nil {
+		return nil, err
+	}
+	b.Name = name // the file may be another box's, copied by hand
+	if err := st.SetRecord(b); err != nil {
+		return nil, err
+	}
+	for _, old := range []string{nextPath(st, name), filepath.Join(st.Files(name), "prev.json")} {
+		if err := os.Remove(old); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+	}
+	return b, nil
 }
 
-// finishReseed records that the disk NextRecord describes replaced the
-// one old, a Record as JSON, does. The rename is last, so a start after a
-// kill can run it again.
-func finishReseed(st box.Store, name string, old []byte) error {
-	if err := writeAtomic(prevPath(st, name), old); err != nil {
+// finishReseed removes the request for the reseed that made b's disk. It can
+// run again if it is cut short.
+func finishReseed(st box.Store, b *box.Record) error {
+	if !b.Unfinished {
+		return nil
+	}
+	if err := os.Remove(reseedPath(st, b.Name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if err := os.Remove(reseedPath(st, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return os.Rename(st.NextRecord(name), imagePath(st, name))
+	b.Unfinished = false
+	return st.SetRecord(b)
 }
 
 // reseedWhy says why name's disk, seeded as b says, should be seeded
@@ -375,15 +411,9 @@ func moved(ctx context.Context, ref, id string) (why, pinned string) {
 // start (see reseedWhy).
 func (r *Runner) MarkReseed(name string, req api.Reseed) error {
 	st := r.store()
-	b, err := loadImage(imagePath(st, name))
+	b, err := settled(st, name)
 	if err != nil {
-		return fmt.Errorf("%s has no disk yet: %w", name, err)
-	}
-	// Finishing that reseed removes the marker, and this request with it.
-	if pending, err := reseedPending(st, name); err != nil {
 		return err
-	} else if pending {
-		return fmt.Errorf("a reseed of %s hasn't finished; start it first", name)
 	}
 	mark := ""
 	switch {
@@ -396,49 +426,38 @@ func (r *Runner) MarkReseed(name string, req api.Reseed) error {
 	case req.Force:
 		mark = "force"
 	}
-	return os.WriteFile(reseedPath(st, name), []byte(mark), 0o600)
+	return box.WriteAtomic(reseedPath(st, name), []byte(mark))
 }
 
-func saveImage(path string, b *box.Record) error {
+// settled returns the record of box name, unless a reseed of it was cut short.
+// The next start finishes that, and would take a new request for the old one.
+func settled(st box.Store, name string) (*box.Record, error) {
+	b, err := st.GetRecord(name)
+	if b == nil && err == nil {
+		b, err = box.LoadRecord(st.ImagePath(name)) // not migrated yet
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s has no disk yet: %w", name, err)
+	}
+	if _, err := os.Stat(nextPath(st, name)); err == nil || b.Unfinished {
+		return nil, fmt.Errorf("a reseed of %s hasn't finished; start it first", name)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	return b, nil
+}
+
+// saveCopy writes b to its image.json.
+func saveCopy(st box.Store, b *box.Record) error {
 	data, err := json.MarshalIndent(b, "", "  ")
 	if err != nil {
 		return err
 	}
-	return writeAtomic(path, data)
+	return box.WriteAtomic(st.ImagePath(b.Name), data)
 }
 
-// writeAtomic replaces path with data. The temporary file is made anew,
-// so a symlink left in its place, as an imported dataset might hold, is
-// never followed.
-func writeAtomic(path string, data []byte) error {
-	tmp := path + ".tmp"
-	if err := os.Remove(tmp); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
-	}
-	_, err = f.Write(data)
-	if err = errors.Join(err, f.Close()); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	return os.Rename(tmp, path)
-}
-
-func prevPath(st box.Store, name string) string   { return filepath.Join(st.Files(name), "prev.json") }
 func reseedPath(st box.Store, name string) string { return filepath.Join(st.Files(name), "reseed") }
-func imagePath(st box.Store, name string) string  { return filepath.Join(st.Files(name), "image.json") }
-
-func loadImage(path string) (*box.Record, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	var b box.Record
-	return &b, json.Unmarshal(data, &b)
-}
+func nextPath(st box.Store, name string) string   { return filepath.Join(st.Files(name), "next.json") }
 
 // machine fills in m, a bare machine, for the runtime: the image's
 // defaults with the file's settings on top.

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -45,17 +46,41 @@ func seeded(t *testing.T, dir, name, meta string) {
 	}
 }
 
-// fakeZFS puts a zfs on PATH that logs its arguments and says every zvol
-// is 1 GiB, or, without zvols, that there are none, and returns the log.
+// fakeZFS puts a zfs on PATH that logs its arguments and says every root/data
+// zvol is 1 GiB (with no local cradle:record), or, without zvols, that there
+// are none, and returns the log.
 func fakeZFS(t *testing.T, zvols bool) string {
 	t.Helper()
 	bin := t.TempDir()
 	log := filepath.Join(bin, "log")
-	get := "echo 1073741824"
+	script := `#!/bin/sh
+echo "$*" >> ` + log + `
+for last; do :; done
+case "$1" in
+get)
+	case "$*" in *mounted*) echo yes; exit 0 ;; esac
+	`
 	if !zvols {
-		get = "{ echo dataset does not exist >&2; exit 1; }"
+		script += `echo "dataset does not exist" >&2; exit 1`
+	} else {
+		script += `case "$last" in */new|*/prev) echo "dataset does not exist" >&2; exit 1 ;; esac
+	case "$*" in *cradle:*) exit 0 ;; *volsize*) echo 1073741824; exit 0 ;; esac`
 	}
-	script := "#!/bin/sh\necho \"$*\" >> " + log + "\n[ \"$1\" = get ] && " + get + "\nexit 0\n"
+	script += `
+	;;
+list)
+	`
+	if !zvols {
+		script += `echo "dataset does not exist" >&2; exit 1`
+	} else {
+		script += `case "$last" in */new|*/prev) echo "dataset does not exist" >&2; exit 1 ;; esac
+	echo "$last"`
+	}
+	script += `
+	;;
+esac
+exit 0
+`
 	if err := os.WriteFile(filepath.Join(bin, "zfs"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -282,11 +307,12 @@ func TestReseedWhy(t *testing.T) {
 	}
 	// While volumes aren't filled, only --force --destructive is let
 	// through, both when asked for and on start.
+	fakeZFS(t, true)
 	filling := &box.Record{Name: "a", Image: "img:1", ImageID: "sha256:old", FillFrom: box.Prev}
-	if err := saveImage(imagePath(st, "a"), filling); err != nil {
+	if err := saveCopy(st, filling); err != nil {
 		t.Fatal(err)
 	}
-	r := &Runner{State: st.Dir}
+	r := &Runner{State: st.Dir, Dataset: "tank"}
 	for _, tc := range []struct {
 		req  api.Reseed
 		mark string
@@ -311,31 +337,116 @@ func TestReseedWhy(t *testing.T) {
 	}
 }
 
-// A start after a reseed was cut short finishes or repeats it, and keeps
-// the user's disk as prev either way. zfs is a fake whose zvols are files.
-func TestReseedCutShort(t *testing.T) {
-	bin, dev, dir := t.TempDir(), t.TempDir(), t.TempDir()
+// statefulZFS puts a fake zfs on PATH whose zvols are files under dev and
+// whose user properties live in <vol>.props/<prop>. $CUT controls failures
+// during `zfs rename`: "before" fails before renaming new->root, "after"
+// fails right after renaming new->root.
+func statefulZFS(t *testing.T) (dev string) {
+	t.Helper()
+	bin, dev := t.TempDir(), t.TempDir()
 	write := func(path, data string) {
 		t.Helper()
 		if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o700), os.WriteFile(path, []byte(data), 0o755)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	// $CUT fails the rename of new to root, before or after it happens.
 	write(filepath.Join(bin, "zfs"), `#!/bin/sh
-cd `+dev+`
-for l; do :; done
-case "$1" in
-get|list)
-	case "$*" in *mounted*) echo yes; exit ;; esac
-	[ -f "$l" ] || { echo "dataset does not exist" >&2; exit 1; }
-	case "$l" in images/*) echo 1 ;; *) echo 107374182400 ;; esac ;;
-clone) echo -n new > "$l" ;;
+set -eu
+ROOT=`+dev+`
+cmd="$1"; shift
+case "$cmd" in
+create)
+	for l; do :; done
+	mkdir -p "$ROOT/$l"
+	;;
+set)
+	rm -rf "$ROOT/.tmpprops"
+	while [ $# -gt 1 ]; do
+		kv="$1"; shift
+		k="${kv%%=*}"; v="${kv#*=}"
+		mkdir -p "$ROOT/.tmpprops"
+		printf '%s' "$v" > "$ROOT/.tmpprops/$k"
+	done
+	ds="$1"
+	[ -e "$ROOT/$ds" ] || { rm -rf "$ROOT/.tmpprops"; echo "dataset does not exist" >&2; exit 1; }
+	if [ -d "$ROOT/.tmpprops" ]; then
+		mkdir -p "$ROOT/$ds.props"
+		for f in "$ROOT/.tmpprops"/*; do
+			[ -e "$f" ] || continue
+			mv "$f" "$ROOT/$ds.props/$(basename "$f")"
+		done
+		rmdir "$ROOT/.tmpprops" 2>/dev/null || true
+	fi
+	;;
+get)
+	local_only=0
+	while [ $# -gt 2 ]; do
+		case "$1" in
+		-s) [ "$2" = local ] && local_only=1; shift 2 ;;
+		-o) shift 2 ;;
+		-*) shift ;;
+		*) break ;;
+		esac
+	done
+	prop="$1"; ds="$2"
+	if [ "$prop" = mounted ]; then echo yes; exit 0; fi
+	[ -e "$ROOT/$ds" ] || { echo "dataset does not exist" >&2; exit 1; }
+	pf="$ROOT/$ds.props/$prop"
+	if [ -f "$pf" ]; then
+		cat "$pf"; echo
+	elif [ "$prop" = volsize ]; then
+		case "$ds" in */images/*|images/*) echo 1 ;; *) echo 107374182400 ;; esac
+	elif [ "$local_only" = 1 ]; then
+		:
+	else
+		echo -
+	fi
+	;;
+list)
+	for l; do :; done
+	[ -e "$ROOT/$l" ] || { echo "dataset does not exist" >&2; exit 1; }
+	echo "$l"
+	;;
+clone)
+	rm -rf "$ROOT/.tmpprops"
+	while [ $# -gt 2 ]; do
+		case "$1" in
+		-o)
+			kv="$2"; shift 2
+			k="${kv%%=*}"; v="${kv#*=}"
+			mkdir -p "$ROOT/.tmpprops"
+			printf '%s' "$v" > "$ROOT/.tmpprops/$k"
+			;;
+		*) shift ;;
+		esac
+	done
+	snap="$1"; vol="$2"
+	mkdir -p "$(dirname "$ROOT/$vol")"
+	printf '%s' new > "$ROOT/$vol"
+	if [ -d "$ROOT/.tmpprops" ]; then
+		mkdir -p "$ROOT/$vol.props"
+		for f in "$ROOT/.tmpprops"/*; do
+			[ -e "$f" ] || continue
+			mv "$f" "$ROOT/$vol.props/$(basename "$f")"
+		done
+		rmdir "$ROOT/.tmpprops" 2>/dev/null || true
+	fi
+	;;
 rename)
-	case "$CUT$2" in before*/new) exit 1 ;; esac
-	mv "$2" "$3"
-	case "$CUT$2" in after*/new) exit 1 ;; esac ;;
-destroy) rm "$l" ;;
+	from="$1"; to="$2"
+	case "${CUT:-}$from" in before*/new) exit 1 ;; esac
+	mv "$ROOT/$from" "$ROOT/$to"
+	if [ -d "$ROOT/$from.props" ]; then
+		rm -rf "$ROOT/$to.props"
+		mv "$ROOT/$from.props" "$ROOT/$to.props"
+	fi
+	case "${CUT:-}$from" in after*/new) exit 1 ;; esac
+	;;
+destroy)
+	[ "$1" = -r ] && shift
+	ds="$1"
+	rm -rf "$ROOT/$ds" "$ROOT/$ds.props"
+	;;
 esac
 `)
 	write(filepath.Join(bin, "mount"), "#!/bin/sh\n")
@@ -344,50 +455,74 @@ esac
 	oldDev := box.DevDir
 	box.DevDir = dev
 	t.Cleanup(func() { box.DevDir = oldDev })
+	return dev
+}
 
-	st := box.Store{Dir: dir, Dataset: "boxes", Images: box.Images{Dir: filepath.Join(dir, "images"), Dataset: "images"}}
-	img := filepath.Join(dir, "img.tar")
+// testStore has the image at img, which is unpacked already, and no boxes.
+func testStore(t *testing.T) (st box.Store, dev, img, id string) {
+	t.Helper()
+	dev = statefulZFS(t)
+	st = (&Runner{State: t.TempDir(), Dataset: "tank"}).store()
+	img = filepath.Join(st.Dir, "img.tar")
 	if err := tarball.WriteToFile(img, nil, empty.Image); err != nil {
 		t.Fatal(err)
 	}
-	id, err := empty.Image.ConfigName()
+	hash, err := empty.Image.ConfigName()
 	if err != nil {
 		t.Fatal(err)
 	}
-	write(filepath.Join(dev, "images", id.Hex), "")
-	write(filepath.Join(st.Images.Dir, id.Hex+".json"), "{}")
+	writeTest(t, filepath.Join(dev, "tank/images", hash.Hex), "")
+	writeTest(t, filepath.Join(dev, "tank/images", hash.Hex+"@base"), "")
+	writeTest(t, filepath.Join(st.Images.Dir, hash.Hex+".json"), "{}")
+	return st, dev, img, hash.String()
+}
 
+func writeTest(t *testing.T, path, data string) {
+	t.Helper()
+	if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o700), os.WriteFile(path, []byte(data), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A start after a reseed was cut short finishes or repeats it, and keeps
+// the user's disk as prev either way.
+func TestReseedCutShort(t *testing.T) {
+	st, dev, img, id := testStore(t)
 	for _, tc := range []struct {
 		name, cut string
 		old       box.Record
-		force     bool
+		mark      string
 	}{
-		{"after the swap", "after", box.Record{Image: "/old.tar"}, false},
-		{"after the swap, forced", "after", box.Record{Image: img, ImageID: id.String()}, true},
-		{"after the swap, tag moved", "after", box.Record{Image: img, ImageID: "sha256:old"}, false},
-		{"before the swap", "before", box.Record{Image: "/old.tar"}, false},
-		{"before the swap, starting on the old disk", "before", box.Record{Image: img, ImageID: "sha256:old"}, false},
+		{"after the swap", "after", box.Record{Image: "/old.tar"}, ""},
+		{"after the swap, forced", "after", box.Record{Image: img, ImageID: id}, "force"},
+		{"after the swap, destructive", "after", box.Record{Image: img, ImageID: id}, "destructive"},
+		{"after the swap, tag moved", "after", box.Record{Image: img, ImageID: "sha256:old"}, ""},
+		{"before the swap", "before", box.Record{Image: "/old.tar"}, ""},
+		{"before the swap, destructive", "before", box.Record{Image: img, ImageID: id}, "destructive"},
+		{"before the swap, starting on the old disk", "before", box.Record{Image: img, ImageID: "sha256:old"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.old.Name = strings.ReplaceAll(tc.name, " ", "-")
-			disks := filepath.Join(dev, "boxes", tc.old.Name)
-			write(filepath.Join(disks, "root"), "user data")
-			if err := errors.Join(os.MkdirAll(st.Files(tc.old.Name), 0o700), saveImage(imagePath(st, tc.old.Name), &tc.old)); err != nil {
+			disks := filepath.Join(dev, "tank/boxes", tc.old.Name)
+			writeTest(t, filepath.Join(disks, "root"), "user data")
+			if err := st.SetRecord(&tc.old); err != nil {
 				t.Fatal(err)
 			}
-			if tc.force {
-				write(reseedPath(st, tc.old.Name), "force")
+			if tc.mark != "" {
+				writeTest(t, reseedPath(st, tc.old.Name), tc.mark)
 			}
 			start := func() (*box.Record, error) {
 				return image(context.Background(), st, tc.old.Name, conf.Workload{Image: img}, 1)
 			}
 			t.Setenv("CUT", tc.cut)
-			if rec, err := start(); err == nil && (tc.cut == "after" || rec.ImageID == id.String()) {
+			if rec, err := start(); err == nil && (tc.cut == "after" || rec.ImageID == id) {
 				t.Fatalf("started on %+v, though the reseed was cut short", rec)
 			}
 			if tc.cut == "after" {
-				if err := (&Runner{State: dir}).MarkReseed(tc.old.Name, api.Reseed{Force: true}); err == nil {
-					t.Error("cradle reseed was accepted, though finishing the reseed would drop it")
+				for _, req := range []api.Reseed{{Force: true}, {Force: true, Destructive: true}} {
+					if err := (&Runner{State: st.Dir, Dataset: "tank"}).MarkReseed(tc.old.Name, req); err == nil {
+						t.Errorf("%+v was accepted, though the last reseed hasn't finished", req)
+					}
 				}
 			}
 			t.Setenv("CUT", "")
@@ -400,11 +535,105 @@ esac
 			if string(root) != "new" || string(prev) != "user data" {
 				t.Errorf("root holds %q, prev %q", root, prev)
 			}
-			prevRec, err := loadImage(prevPath(st, tc.old.Name))
-			if err != nil || prevRec.Image != tc.old.Image || rec.ImageID != id.String() || rec.FillFrom != box.Prev {
-				t.Errorf("record %+v, prev.json %+v, %v", rec, prevRec, err)
+			if rec.ImageID != id || rec.FillFrom != box.Prev || rec.Unfinished {
+				t.Errorf("record %+v", rec)
+			}
+			rec.Pinned = "" // never saved
+			if saved, err := st.GetRecord(tc.old.Name); err != nil || !reflect.DeepEqual(saved, rec) {
+				t.Errorf("saved %+v, %v, want %+v", saved, err, rec)
+			}
+			if _, err := os.Stat(reseedPath(st, tc.old.Name)); !os.IsNotExist(err) {
+				t.Errorf("the request is still there: %v", err)
 			}
 		})
+	}
+}
+
+// The machine ID of a first start that died is kept, but a box that lost its
+// root disk isn't given an empty one.
+func TestSeed(t *testing.T) {
+	st, dev, img, _ := testStore(t)
+	start := func() (*box.Record, error) {
+		return image(context.Background(), st, "a", conf.Workload{Image: img}, 1)
+	}
+	t.Setenv("CUT", "before")
+	if _, err := start(); err == nil {
+		t.Fatal("the first start wasn't cut short")
+	}
+	id, err := st.MachineID("a")
+	if err != nil || id == "" {
+		t.Fatalf("machine ID %q, %v", id, err)
+	}
+	t.Setenv("CUT", "")
+	if b, err := start(); err != nil || b.MachineID != id {
+		t.Fatalf("got %+v, %v, want machine ID %s", b, err, id)
+	}
+
+	root := filepath.Join(dev, "tank/boxes/a/root")
+	for _, left := range []string{filepath.Join(dev, "tank/boxes/a/data"), st.ImagePath("a")} {
+		os.Remove(root)
+		writeTest(t, left, "{}")
+		if _, err := start(); err == nil {
+			t.Errorf("seeded again, though %s is there", left)
+		}
+		os.Remove(left)
+	}
+}
+
+// Disks of versions without cradle:record get one from their image.json, or
+// from the next.json of a reseed that died after the swap.
+func TestMigrate(t *testing.T) {
+	for _, tc := range []struct{ name, next, want string }{
+		{"image.json", "", "sha256:old"},
+		{"next.json", `{"image":"img:1","image_id":"sha256:new","fill_from":"prev"}`, "sha256:new"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st, dev, _, _ := testStore(t)
+			writeTest(t, filepath.Join(dev, "tank/boxes/a/root"), "disk")
+			env := "KEY=" + strings.Repeat("x ", 10000)
+			seeded(t, st.Dir, "a", `{"name":"other","image":"img:1","image_id":"sha256:old","env":["`+env+`"]}`)
+			if tc.next != "" {
+				writeTest(t, nextPath(st, "a"), tc.next)
+				writeTest(t, reseedPath(st, "a"), "destructive")
+				if err := (&Runner{State: st.Dir, Dataset: "tank"}).MarkReseed("a", api.Reseed{}); err == nil {
+					t.Error("a reseed was accepted, though the last one hasn't finished")
+				}
+			}
+			got, err := image(context.Background(), st, "a", conf.Workload{Image: "img:1", Root: "keep"}, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Name != "a" || got.ImageID != tc.want || tc.next == "" && (got.MachineID != testMachineID || got.Env[0] != env) {
+				t.Errorf("got %+v", got)
+			}
+			if saved, err := st.GetRecord("a"); err != nil || !reflect.DeepEqual(saved, got) {
+				t.Errorf("saved %+v, %v", saved, err)
+			}
+			for _, path := range []string{nextPath(st, "a"), reseedPath(st, "a")} {
+				if _, err := os.Stat(path); !os.IsNotExist(err) {
+					t.Errorf("%s is still there: %v", path, err)
+				}
+			}
+		})
+	}
+}
+
+// An import takes the record from the export's image.json, whatever its disk
+// says.
+func TestImportRecord(t *testing.T) {
+	st, dev, _, _ := testStore(t)
+	writeTest(t, filepath.Join(dev, "tank/boxes/a/root"), "disk")
+	if err := st.SetRecord(&box.Record{Name: "a", Image: "evil", MachineID: "evil"}); err != nil {
+		t.Fatal(err)
+	}
+	seeded(t, st.Dir, "a", `{"name":"b","image":"img:1","init":["/sbin/init"]}`)
+	imp := &Import{st: st, name: "a", created: true}
+	if err := imp.Finish("snap", Identity{From: "b"}); err != nil {
+		t.Fatal(err)
+	}
+	want := &box.Record{Name: "a", Image: "img:1", MachineID: testMachineID, Defaults: box.Defaults{Init: []string{"/sbin/init"}}}
+	if got, err := st.GetRecord("a"); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, %v, want %+v", got, err, want)
 	}
 }
 

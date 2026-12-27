@@ -26,14 +26,13 @@ type Export struct {
 // reseed state) for sending. Close destroys the snapshot.
 func (r *Runner) ExportBox(name string) (*Export, error) {
 	st := r.store()
-	if _, err := loadImage(imagePath(st, name)); err != nil {
-		return nil, fmt.Errorf("%s has no disk yet: %w", name, err)
-	}
-	// The new disk isn't exported, so an import couldn't tell whether it was swapped in.
-	if pending, err := reseedPending(st, name); err != nil {
+	b, err := settled(st, name)
+	if err != nil {
 		return nil, err
-	} else if pending {
-		return nil, fmt.Errorf("a reseed of %s hasn't finished; start it first", name)
+	}
+	// zfs send leaves out the properties, so an import reads image.json.
+	if err := saveCopy(st, b); err != nil {
+		return nil, err
 	}
 	snap := "cradle-export-" + strconv.FormatInt(time.Now().UnixNano(), 10)
 	disks, err := st.Snapshot(name, snap)
@@ -126,15 +125,14 @@ func (i *Import) Finish(snap string, id Identity) error {
 		if !e.Type().IsRegular() {
 			return fmt.Errorf("the export's %s isn't a regular file", e.Name())
 		}
-		if e.Name() == filepath.Base(st.NextRecord(name)) {
+		if e.Name() == filepath.Base(nextPath(st, name)) {
 			return errors.New("the box was exported during a reseed; start it and export it again")
 		}
 	}
 	if !st.Exists(name, box.Root) {
 		return fmt.Errorf("the export has no root disk for %s", name)
 	}
-	path := imagePath(st, name)
-	b, err := loadImage(path)
+	b, err := box.LoadRecord(st.ImagePath(name))
 	if err != nil {
 		return err
 	}
@@ -142,7 +140,7 @@ func (i *Import) Finish(snap string, id Identity) error {
 	if id.NewMachineID {
 		b.MachineID = box.NewMachineID()
 	}
-	if err := saveImage(path, b); err != nil {
+	if err := errors.Join(st.SetRecord(b), saveCopy(st, b)); err != nil {
 		return err
 	}
 	oldHost := conf.NameOf(id.From)

@@ -21,7 +21,7 @@ func (r *Runner) Running(name string) (driver.Runtime, *driver.Machine) {
 // Image returns the image defaults saved when name's disk was
 // seeded, or nil before the first start.
 func (r *Runner) Image(name string) *box.Record {
-	b, err := loadImage(imagePath(r.store(), name))
+	b, err := box.LoadRecord(r.store().ImagePath(name))
 	if err != nil {
 		return nil
 	}

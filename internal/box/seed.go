@@ -101,11 +101,20 @@ func parseDefaults(cfg *v1.ConfigFile) (Defaults, error) {
 
 // Seed gives a box its disk from an OCI image. The image is resolved to
 // its ID and unpacked once per ID (see Images); the box's disk is a clone
-// of that, grown to sizeBytes, and the box takes the image's defaults.
+// of that, grown to sizeBytes, and the box takes the image's defaults. The
+// disk is made as new, with its cradle:record, and then renamed to root.
 // A clone can't shrink, so sizeBytes under the image's disk is an error.
 func (s Store) Seed(ctx context.Context, b *Record, sizeBytes int64) error {
 	s.op(api.OpSeeding)
-	return s.seed(ctx, b, s.volume(b.Name, Root), sizeBytes)
+	if err := s.Destroy(b.Name, next); err != nil {
+		return err
+	}
+	nextVol, root := s.volume(b.Name, next), s.volume(b.Name, Root)
+	if err := s.seed(ctx, b, nextVol, sizeBytes); err != nil {
+		s.Destroy(b.Name, next)
+		return err
+	}
+	return rename(nextVol, root)
 }
 
 // seed makes vol, a new disk for b, as Seed describes.
@@ -127,23 +136,27 @@ func (s Store) seed(ctx context.Context, b *Record, vol string, sizeBytes int64)
 		return err
 	}
 	defer unlock()
-	rec, imageSize, err := s.Images.get(ctx, img, id)
+	d, imageSize, err := s.Images.get(ctx, img, id)
 	if err != nil {
 		return err
 	}
-	b.Defaults = rec.Defaults
+	b.Defaults = d
 	if sizeBytes < imageSize {
 		return fmt.Errorf("DiskSize= is smaller than the image needs (%s)", mib(imageSize))
 	}
+	prop, err := s.writeFiles(b)
+	if err != nil {
+		return err
+	}
 	snap := s.Images.snapshot(id)
 	log.Printf("cloning %s to %s", snap, vol)
-	if err := makeVolume(vol, "clone", "-o", "volmode=dev", snap, vol); err != nil {
+	if err := makeVolume(vol, "clone", "-o", "volmode=dev", "-o", propRecord+"="+prop, snap, vol); err != nil {
 		return err
 	}
 	if _, err := grow(vol, sizeBytes, func(string) {}); err != nil {
 		return err
 	}
-	return s.Images.used(id, rec)
+	return s.Images.used(id)
 }
 
 // unpack writes img's filesystem to vol, a new zvol of the size the tree

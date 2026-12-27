@@ -37,7 +37,7 @@ func fakeHost(t *testing.T, imageRecord string) string {
 echo "$*" >> ` + log + `
 for a; do last="$a"; done
 case "$1" in
-get) case "$*" in *volsize*) echo 1073741824 ;; *) echo yes ;; esac ;;
+get) case "$*" in *volsize*) echo 1073741824 ;; *cradle:*) ;; *) echo yes ;; esac ;;
 list)
 	case "$*,$last" in
 	*-r*,*/root) printf '%s\tvolume\n' "$last" ;;
@@ -186,6 +186,7 @@ func TestExportImport(t *testing.T) {
 		"send tank/boxes/a/root@cradle-export-",
 		"receive -u -o mountpoint=" + filepath.Join(d.run.State, "disks", "c") + " tank/boxes/c\n",
 		"receive -u -o volmode=dev tank/boxes/c/root\n",
+		"set cradle:record=",
 		"destroy -r tank/boxes/c@cradle-export-",
 		"destroy -r tank/boxes/a@cradle-export-",
 	} {

@@ -22,6 +22,7 @@ import (
 	"strings"
 
 	"github.com/makethisright/cradle/internal/api"
+	"github.com/makethisright/cradle/internal/box"
 	"github.com/makethisright/cradle/internal/conf"
 	"github.com/makethisright/cradle/internal/dns"
 	"github.com/makethisright/cradle/internal/driver"
@@ -276,5 +277,5 @@ func (r *Runner) record(kind, name string, down []render.Step) error {
 	if err := os.MkdirAll(r.Dir, 0o700); err != nil {
 		return err
 	}
-	return writeAtomic(r.path(kind, name), data)
+	return box.WriteAtomic(r.path(kind, name), data)
 }
