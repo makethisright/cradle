@@ -196,6 +196,9 @@ func (o *Object) Detach(service string, names []string) error {
 		return fmt.Errorf("%s has no route to service %s", Label(o.Kind, o.Name), service)
 	}
 	o.Set("Route", kept...)
+	if o.Kind == KindNetwork && len(kept) == 0 {
+		o.Set("Egress")
+	}
 	return nil
 }
 
