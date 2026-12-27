@@ -71,4 +71,17 @@ func TestCredentials(t *testing.T) {
 			t.Errorf("%s: %v", n.ID, n.Credentials)
 		}
 	}
+
+	// Removing a box without --purge keeps its credentials on disk; they can
+	// still be removed afterwards.
+	if w := post(h, "/credentials", `{"tenant":"default","box":"web","name":"key","value":"secret"}`); w.Code != 200 {
+		t.Fatalf("set: %d %s", w.Code, w.Body)
+	}
+	must(objs.Apply(core.Change{Remove: []conf.Key{{Kind: conf.KindBox, Name: "web"}}}))
+	if w := post(h, "/credentials/remove", `{"tenant":"default","box":"web","name":"key"}`); w.Code != 200 {
+		t.Fatalf("remove orphan: %d %s", w.Code, w.Body)
+	}
+	if creds := graphOf(t, h, "default").Credentials; len(creds) != 0 {
+		t.Errorf("orphan still listed: %+v", creds)
+	}
 }

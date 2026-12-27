@@ -104,7 +104,7 @@ func (p *Plugin) ExportFiles(box string) (map[string][]byte, error) {
 }
 
 func (p *Plugin) ImportFiles(box string, files map[string][]byte) error {
-	return p.change("", box, func(sc Scope) (failed error) {
+	return p.change("", box, false, func(sc Scope) (failed error) {
 		for _, name := range slices.Sorted(maps.Keys(files)) {
 			if err := p.store.Set(sc, name, files[name]); err != nil {
 				failed = errors.Join(failed, fmt.Errorf("%s: %w", name, err))
@@ -170,7 +170,7 @@ func (p *Plugin) Slots(box string) ([]api.CredentialSlot, error) {
 // Set stores a credential of box, or of every box of tenant if box is empty.
 // It fails if there is one already, unless replace is set.
 func (p *Plugin) Set(tenant, box, name string, value []byte, replace bool) error {
-	return p.change(tenant, box, func(sc Scope) error {
+	return p.change(tenant, box, false, func(sc Scope) error {
 		if !replace {
 			if _, err := p.store.Get(sc, name); err == nil {
 				return fmt.Errorf("%s already has credential %s", sc, name)
@@ -181,8 +181,10 @@ func (p *Plugin) Set(tenant, box, name string, value []byte, replace bool) error
 }
 
 // Remove deletes a credential of box, or of tenant if box is empty.
+// Credentials retained from a box removed without --purge can still be removed
+// as long as the tenant exists.
 func (p *Plugin) Remove(tenant, box, name string) error {
-	return p.change(tenant, box, func(sc Scope) error { return p.store.Remove(sc, name) })
+	return p.change(tenant, box, true, func(sc Scope) error { return p.store.Remove(sc, name) })
 }
 
 func (p *Plugin) list(r *http.Request) (any, error) {
@@ -235,9 +237,22 @@ func (p *Plugin) delete(r *http.Request) (any, error) {
 
 // change calls fn with the scope that a request is for, while its box or
 // tenant can't be removed.
-func (p *Plugin) change(tenant, box string, fn func(Scope) error) error {
+func (p *Plugin) change(tenant, box string, allowMissingBox bool, fn func(Scope) error) error {
 	if err := p.objects.View(func(st *core.State) error {
-		t, err := st.Scope(tenant, box)
+		var t string
+		var err error
+		if allowMissingBox && box != "" {
+			if !conf.ValidFullName(box) {
+				return fmt.Errorf("invalid box name %q", box)
+			}
+			t = conf.TenantOf(box)
+			if tenant != "" && tenant != t {
+				return fmt.Errorf("box %s is in tenant %q", box, t)
+			}
+			err = st.HasTenant(t)
+		} else {
+			t, err = st.Scope(tenant, box)
+		}
 		if err != nil {
 			return err
 		}
