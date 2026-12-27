@@ -19,6 +19,8 @@ The files are in the dataset's mount point, `/var/lib/cradle/disks/<name>`. Each
 
 Only the daemon changes disks and their files. `cradle-box@<name>` asks it to prepare the box's disks before it starts the VM, and logs what it does. The daemon works on a box's disks for one operation at a time: `cradle reseed` and `cradle export` fail while a start prepares them. It unpacks an image once, even if several boxes wait for it, and at most **2** images at a time.
 
+When a box is added, the daemon pulls and unpacks its image in the background, so the first start only has to clone it. A start during the pull waits for it. If the pull fails, or a restart of the daemon cancels it, the first start pulls the image. A changed `Image=` is pulled on the next start.
+
 On a box's first start:
 
 1. `cradle` resolves `Image=` (a registry reference or an uncompressed `docker save` tarball) to the platform config digest.

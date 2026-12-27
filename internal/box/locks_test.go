@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/empty"
+	"github.com/google/go-containerregistry/pkg/v1/tarball"
 )
 
 func TestLocks(t *testing.T) {
@@ -35,6 +37,29 @@ func TestLocks(t *testing.T) {
 		t.Error("still locked")
 	} else {
 		again()
+	}
+}
+
+// Pulls of one image at the same time unpack it once.
+func TestImagesPull(t *testing.T) {
+	_, logPath := fakeStateZFS(t)
+	writeFile(t, filepath.Join(filepath.Dir(logPath), "mkfs.ext4"), "#!/bin/sh\n", 0o755)
+	ref := filepath.Join(t.TempDir(), "img.tar")
+	if err := tarball.WriteToFile(ref, nil, empty.Image); err != nil {
+		t.Fatal(err)
+	}
+	i := Images{Dir: t.TempDir(), Dataset: "tank/images", Locks: &Locks{}}
+	errs := make(chan error)
+	for range 3 {
+		go func() { errs <- i.Pull(t.Context(), ref) }()
+	}
+	for range 3 {
+		if err := <-errs; err != nil {
+			t.Error(err)
+		}
+	}
+	if calls, _ := os.ReadFile(logPath); strings.Count(string(calls), "snapshot tank/images/") != 1 {
+		t.Errorf("not unpacked once:\n%s", calls)
 	}
 }
 

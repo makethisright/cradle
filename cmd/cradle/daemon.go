@@ -60,8 +60,28 @@ func daemonCore() fx.Option {
 			func(b *boxes.Boxes) core.Boxes { return b },
 			func(o core.Objects) core.Firewall { return &firewall.Firewall{Objects: o} },
 		),
-		fx.Invoke(serveAPI, followBoxes, runPlugins),
+		fx.Invoke(serveAPI, followBoxes, runPlugins, func(o *objects.Objects, rn *run.Runner) {
+			o.Observe(pullImages(rn.PullImage))
+		}),
 	)
+}
+
+// pullImages has pull get the image of each new box in the background. If that
+// fails, the box's first start tries again and reports the error.
+func pullImages(pull func(*conf.Box) error) core.Observer {
+	return core.Observer{Changed: func(ev *core.Event) error {
+		for name, b := range ev.After.Config.Boxes {
+			if ev.Before.Config.Boxes[name] != nil {
+				continue
+			}
+			go func() {
+				if err := pull(b); err != nil {
+					slog.Warn("pulling the image of a new box", "box", name, "error", err)
+				}
+			}()
+		}
+		return nil
+	}}
 }
 
 // daemonPlugins are the features that the daemon also runs without.

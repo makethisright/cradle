@@ -66,6 +66,30 @@ func TestDisksBusy(t *testing.T) {
 	}
 }
 
+// A box with a disk doesn't need its image. A daemon that stops cancels a pull.
+func TestPullImage(t *testing.T) {
+	r, a, _ := diskRunner(t)
+	if err := r.PullImage(a); err != nil {
+		t.Errorf("an image that is there: %v", err)
+	}
+	if _, err := r.PrepareBox(t.Context(), a, noOp); err != nil {
+		t.Fatal(err)
+	}
+	ref, asked := stuckRegistry(t)
+	a.Workload.Image = ref
+	if err := r.PullImage(a); err != nil || len(asked) > 0 {
+		t.Errorf("a box with a disk: %v, asked %d times", err, len(asked))
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- r.PullImage(&conf.Box{Name: "b", Workload: a.Workload}) }()
+	<-asked
+	r.Close()
+	if err := <-done; err == nil {
+		t.Error("a pull that was cancelled succeeded")
+	}
+}
+
 type runningRuntime struct{ driver.Runtime }
 
 func (runningRuntime) Running(*driver.Machine) bool { return true }

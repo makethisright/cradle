@@ -153,6 +153,20 @@ func (r *Runner) Image(name string) *box.Record {
 	return b
 }
 
+// PullImage unpacks the image of b, so that its first start doesn't have to. It
+// does nothing if b has a disk already, as an imported box does.
+func (r *Runner) PullImage(b *conf.Box) error {
+	if b.Workload.Image == "" || r.Image(b.Name) != nil {
+		return nil
+	}
+	ctx, end, err := r.begin(context.Background())
+	if err != nil {
+		return err
+	}
+	defer end()
+	return r.store().Images.Pull(ctx, b.Workload.Image)
+}
+
 // PrepareBox readies the disks of b, which must not run: it seeds, reseeds and
 // grows its root disk (see image), and fills its volumes. It calls op as each
 // long step begins, and waits for other work on the disks.

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/go-containerregistry/pkg/crane"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 
 	"github.com/makethisright/cradle/internal/sh"
@@ -52,6 +53,36 @@ type Image struct {
 func (i Images) volume(id v1.Hash) string   { return i.Dataset + "/" + id.Hex }
 func (i Images) snapshot(id v1.Hash) string { return i.volume(id) + "@base" }
 func (i Images) file(id v1.Hash) string     { return filepath.Join(i.Dir, id.Hex+".json") }
+
+// lock takes id's lock of i.Locks.
+func (i Images) lock(ctx context.Context, id v1.Hash) (unlock func(), err error) {
+	if unlock, ok := i.Locks.TryLock(id.Hex); ok {
+		return unlock, nil
+	}
+	Logf(ctx, "waiting for image %s, which something else unpacks or clones", id)
+	return i.Locks.Lock(ctx, id.Hex)
+}
+
+// Pull unpacks the image that ref names, unless it is there, so that a seed
+// from it only has to clone it.
+func (i Images) Pull(ctx context.Context, ref string) (err error) {
+	defer func() { err = withoutBody(ref, err) }()
+	img, err := pull(ref, crane.WithContext(ctx))
+	if err != nil {
+		return fmt.Errorf("pull %s: %w", ref, err)
+	}
+	id, err := img.ConfigName()
+	if err != nil {
+		return err
+	}
+	unlock, err := i.lock(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	_, _, err = i.get(ctx, img, id)
+	return err
+}
 
 // get returns the defaults and the zvol size of image id, unpacking img first
 // if it has to. An image is complete once its snapshot exists. Without one,
