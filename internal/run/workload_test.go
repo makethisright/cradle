@@ -3,10 +3,12 @@ package run
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -347,7 +349,8 @@ func TestReseedWhy(t *testing.T) {
 // statefulZFS puts a fake zfs on PATH whose zvols are files under dev and
 // whose user properties live in <vol>.props/<prop>. $CUT controls failures
 // during `zfs rename`: "before" fails before renaming new->root, "after"
-// fails right after renaming new->root.
+// fails right after renaming new->root. If $DIE is n, the nth call and all
+// later ones fail, as if the daemon had died before it.
 func statefulZFS(t *testing.T) (dev string) {
 	t.Helper()
 	bin, dev := t.TempDir(), t.TempDir()
@@ -360,6 +363,10 @@ func statefulZFS(t *testing.T) (dev string) {
 	write(filepath.Join(bin, "zfs"), `#!/bin/sh
 set -eu
 ROOT=`+dev+`
+if [ -n "${DIE:-}" ]; then
+	echo >> "$ROOT/calls"
+	[ "$(wc -l < "$ROOT/calls")" -lt "$DIE" ] || { echo died >&2; exit 1; }
+fi
 cmd="$1"; shift
 case "$cmd" in
 create)
@@ -551,6 +558,81 @@ func TestReseedCutShort(t *testing.T) {
 			}
 			if _, err := os.Stat(reseedPath(st, tc.old.Name)); !os.IsNotExist(err) {
 				t.Errorf("the request is still there: %v", err)
+			}
+		})
+	}
+}
+
+// Wherever a start dies, the next one ends with the disk that the first would
+// have made, once, and with the user's disk as prev.
+func TestStartDies(t *testing.T) {
+	st, dev, img, id := testStore(t)
+	for _, tc := range []struct {
+		name string
+		old  *box.Record // nil for a first start
+		mark string
+	}{
+		{"seed", nil, ""},
+		{"reseed", &box.Record{Image: "/old.tar"}, ""},
+		{"destructive reseed", &box.Record{Image: img, ImageID: id, FillFrom: box.Prev}, "destructive"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for n, finished := 1, false; !finished; n++ {
+				if n > 100 {
+					t.Fatal("the start never finishes")
+				}
+				name := fmt.Sprintf("%s-%d", strings.ReplaceAll(tc.name, " ", "-"), n)
+				disks := filepath.Join(dev, "tank/boxes", name)
+				if tc.old != nil {
+					old := *tc.old
+					old.Name, old.MachineID = name, testMachineID
+					writeTest(t, filepath.Join(disks, "root"), "user data")
+					writeTest(t, filepath.Join(disks, "prev"), "older data")
+					if err := st.SetRecord(&old); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if tc.mark != "" {
+					writeTest(t, reseedPath(st, name), tc.mark)
+				}
+				a := &conf.Box{Name: name, Workload: conf.Workload{Image: img, DiskMB: 1}}
+				start := func() (*box.Record, error) {
+					return (&Runner{State: st.Dir, Dataset: "tank"}).PrepareBox(t.Context(), a, noOp)
+				}
+
+				os.Remove(filepath.Join(dev, "calls"))
+				t.Setenv("DIE", strconv.Itoa(n))
+				_, err := start()
+				calls, _ := os.ReadFile(filepath.Join(dev, "calls"))
+				finished = len(calls) < n
+				if finished != (err == nil) {
+					t.Errorf("died at call %d of %d, but got %v", n, len(calls), err)
+				}
+				t.Setenv("DIE", "")
+				machineID, _ := st.MachineID(name)
+
+				rec, err := start()
+				if err != nil {
+					t.Fatalf("died at call %d: the next start: %v", n, err)
+				}
+				root, _ := os.ReadFile(filepath.Join(disks, "root"))
+				prev, _ := os.ReadFile(filepath.Join(disks, "prev"))
+				wantPrev := ""
+				if tc.old != nil {
+					wantPrev = "user data"
+				}
+				if string(root) != "new" || string(prev) != wantPrev {
+					t.Errorf("died at call %d: root holds %q, prev %q", n, root, prev)
+				}
+				if rec.ImageID != id || rec.Unfinished || machineID != "" && rec.MachineID != machineID {
+					t.Errorf("died at call %d: record %+v", n, rec)
+				}
+				if ok, err := st.HasDisk(name, "new"); err != nil || ok {
+					t.Errorf("died at call %d: left the new disk, %v", n, err)
+				}
+				if _, err := os.Stat(reseedPath(st, name)); !os.IsNotExist(err) {
+					t.Errorf("died at call %d: the request is still there: %v", n, err)
+				}
 			}
 		})
 	}
