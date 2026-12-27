@@ -1,6 +1,8 @@
 package run
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -73,10 +75,14 @@ type Identity struct {
 // Import receives an export's streams into box name's dataset, which
 // must not exist yet. If anything fails once it was made, Abort destroys
 // it.
+// Import receives a box's dataset into a temporary staging name and renames it
+// into place on Finish, so Abort never destroys an existing dataset of name.
 type Import struct {
-	st      box.Store
-	name    string
-	created bool
+	st        box.Store
+	name      string
+	stage     string
+	created   bool
+	committed bool
 }
 
 func (r *Runner) ImportBox(name string) (*Import, error) {
@@ -86,7 +92,11 @@ func (r *Runner) ImportBox(name string) (*Import, error) {
 	} else if ok {
 		return nil, fmt.Errorf("%s already has a dataset", name)
 	}
-	return &Import{st: st, name: name}, nil
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return nil, err
+	}
+	return &Import{st: st, name: name, stage: name + ".import-" + hex.EncodeToString(b[:])}, nil
 }
 
 // Receive takes one of the streams Export.Each gave.
@@ -94,9 +104,9 @@ func (i *Import) Receive(stream string, r io.Reader) error {
 	switch disk, ok := strings.CutPrefix(stream, "disk/"); {
 	case stream == "box" && !i.created:
 		i.created = true // even a failed receive may have made some
-		return i.st.Receive(i.name, "", r)
+		return i.st.Receive(i.stage, "", r)
 	case ok && i.created:
-		return i.st.Receive(i.name, disk, r)
+		return i.st.Receive(i.stage, disk, r)
 	}
 	return fmt.Errorf("unexpected stream %s", stream)
 }
@@ -109,16 +119,16 @@ func (i *Import) Finish(snap string, id Identity) error {
 	if !i.created {
 		return fmt.Errorf("the export has no dataset for %s", i.name)
 	}
-	st, name := i.st, i.name
-	if err := st.DropSnapshot(name, snap); err != nil {
+	st, stage, name := i.st, i.stage, i.name
+	if err := st.DropSnapshot(stage, snap); err != nil {
 		return err
 	}
-	if err := st.Mount(name); err != nil {
+	if err := st.Mount(stage); err != nil {
 		return err
 	}
 	// The dataset came from elsewhere: the host later writes and reads
 	// its files as root, so none may be a link or anything but a file.
-	entries, err := os.ReadDir(st.Files(name))
+	entries, err := os.ReadDir(st.Files(stage))
 	if err != nil {
 		return err
 	}
@@ -126,14 +136,14 @@ func (i *Import) Finish(snap string, id Identity) error {
 		if !e.Type().IsRegular() {
 			return fmt.Errorf("the export's %s isn't a regular file", e.Name())
 		}
-		if e.Name() == filepath.Base(st.NextRecord(name)) {
+		if e.Name() == filepath.Base(st.NextRecord(stage)) {
 			return errors.New("the box was exported during a reseed; start it and export it again")
 		}
 	}
-	if !st.Exists(name, box.Root) {
+	if !st.Exists(stage, box.Root) {
 		return fmt.Errorf("the export has no root disk for %s", name)
 	}
-	path := imagePath(st, name)
+	path := imagePath(st, stage)
 	b, err := loadImage(path)
 	if err != nil {
 		return err
@@ -149,10 +159,19 @@ func (i *Import) Finish(snap string, id Identity) error {
 	if oldHost == conf.NameOf(name) {
 		oldHost = ""
 	}
-	if !id.NewHostKeys && oldHost == "" {
-		return nil
+	if id.NewHostKeys || oldHost != "" {
+		if err := st.Reidentify(stage, oldHost, id.NewHostKeys); err != nil {
+			return err
+		}
 	}
-	return st.Reidentify(name, oldHost, id.NewHostKeys)
+	if err := st.RenameDataset(stage, name); err != nil {
+		if ok, _ := st.HasDataset(stage); !ok {
+			i.committed = true
+		}
+		return err
+	}
+	i.committed = true
+	return nil
 }
 
 // Abort destroys what the import made, if anything.
@@ -160,8 +179,12 @@ func (i *Import) Abort() error {
 	if !i.created {
 		return nil
 	}
-	if ok, err := i.st.HasDataset(i.name); err != nil || !ok {
+	target := i.stage
+	if i.committed {
+		target = i.name
+	}
+	if ok, err := i.st.HasDataset(target); err != nil || !ok {
 		return err
 	}
-	return i.st.DestroyAll(i.name)
+	return i.st.DestroyAll(target)
 }

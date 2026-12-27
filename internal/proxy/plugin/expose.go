@@ -50,8 +50,10 @@ func (p *Plugin) expose(r *http.Request) (any, error) {
 // changed. The other ports stay as they were.
 func (p *Plugin) exposeRules(name string, old []core.Rule, req api.Expose) ([]core.Rule, error) {
 	ports := map[string]int{}
-	if img := p.boxes.Image(name); img != nil {
-		maps.Copy(ports, img.Expose)
+	if len(req.Ports) == 0 {
+		if img := p.boxes.Image(name); img != nil {
+			maps.Copy(ports, img.Expose)
+		}
 	}
 	for _, r := range old {
 		ports[r.Name] = r.To.Port

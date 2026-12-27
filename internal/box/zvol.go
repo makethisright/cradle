@@ -108,6 +108,22 @@ func (s Store) DestroyAll(name string) error {
 	return nil
 }
 
+// RenameDataset renames from's dataset (and its disks) to to, updating its
+// mountpoint to Files(to) and mounting it there. It fails if to already exists.
+func (s Store) RenameDataset(from, to string) error {
+	if err := sh.Run("zfs", "unmount", s.dataset(from)); err != nil {
+		return err
+	}
+	os.Remove(s.Files(from))
+	if err := sh.Run("zfs", "rename", "-u", s.dataset(from), s.dataset(to)); err != nil {
+		return err
+	}
+	if err := sh.Run("zfs", "set", "mountpoint="+s.Files(to), s.dataset(to)); err != nil {
+		return err
+	}
+	return s.Mount(to)
+}
+
 // exists reports whether ds exists, failing when zfs can't say.
 func exists(ds string) (bool, error) {
 	err := sh.Run("zfs", "list", "-H", "-o", "name", ds)

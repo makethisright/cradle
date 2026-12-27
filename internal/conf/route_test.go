@@ -172,6 +172,20 @@ func TestAttach(t *testing.T) {
 			t.Errorf("got %v, want %q", err, step.err)
 		}
 	}
+
+	// Detaching the last route of a network clears Egress= so the sealed
+	// network remains valid.
+	en := Object{Kind: KindNetwork, Name: "dev", Settings: []Setting{
+		{Key: "Route", Value: "a.com service:vpn"},
+		{Key: "Route", Value: "b.com service:vpn"},
+		{Key: "Egress", Value: "enforce"},
+	}}
+	if err := en.Detach("vpn", []string{"a.com"}); err != nil || len(en.Get("Egress")) != 1 {
+		t.Fatalf("partial detach: err=%v egress=%q", err, en.Get("Egress"))
+	}
+	if err := en.Detach("vpn", []string{"b.com"}); err != nil || len(en.Get("Egress")) != 0 {
+		t.Fatalf("last detach: err=%v egress=%q", err, en.Get("Egress"))
+	}
 }
 
 func TestRouteName(t *testing.T) {

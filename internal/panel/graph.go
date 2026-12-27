@@ -148,6 +148,8 @@ func (p *Plugin) graph(tenant string) (*Graph, error) {
 		case conf.KindBox:
 			if i := slices.IndexFunc(boxes, func(b api.Box) bool { return b.Name == o.Name }); i >= 0 {
 				describeBox(n, boxes[i])
+			} else if p.boxes.State(o.Name).Phase != api.Stopped {
+				n.Actions = append(n.Actions, actionStop)
 			}
 			if img := p.boxes.Image(o.Name); img != nil && len(img.Expose) > 0 {
 				n.ImagePorts = img.Expose

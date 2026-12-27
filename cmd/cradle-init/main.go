@@ -190,10 +190,27 @@ func supervise(cfg agent.Config) {
 		logf("pause: no command; the box stays up for exec")
 	}
 	var deadline <-chan time.Time
+	var retryAgent <-chan time.Time
+	agentBackoff := time.Second
+	if agentPid == 0 {
+		retryAgent = time.After(agentBackoff)
+	}
 	for {
 		select {
 		case <-deadline:
 			cmd.Kill()
+		case <-retryAgent:
+			retryAgent = nil
+			if deadline != nil {
+				continue
+			}
+			if err := startAgent(); err != nil {
+				logf("agent: %v", err)
+				agentBackoff = min(agentBackoff*2, 10*time.Second)
+				retryAgent = time.After(agentBackoff)
+			} else {
+				agentBackoff = time.Second
+			}
 		case sig := <-sigs:
 			if sig != syscall.SIGCHLD {
 				if cmd == nil {
@@ -220,10 +237,12 @@ func supervise(cfg agent.Config) {
 					case <-time.After(time.Second):
 					}
 					powerOff(fmt.Sprintf("%s exited (%s)", cfg.Args[0], describe(ws)))
-				case pid == agentPid:
-					logf("agent exited (%s), restarting it", describe(ws))
-					time.Sleep(time.Second)
-					startAgent()
+				case agentPid != 0 && pid == agentPid:
+					agentPid = 0
+					if deadline == nil {
+						logf("agent exited (%s), restarting it", describe(ws))
+						retryAgent = time.After(agentBackoff)
+					}
 				}
 			}
 		}
