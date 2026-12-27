@@ -428,8 +428,10 @@ function Actions({ node }) {
 function Dialog({ title, code, button = "Save", danger, disabled, send, close, saved, children }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState();
+  const cancel = () => { if (!busy) close(); };
   const save = async (event) => {
     event.preventDefault();
+    if (busy) return;
     setBusy(true);
     try {
       saved(null, await send());
@@ -441,10 +443,10 @@ function Dialog({ title, code, button = "Save", danger, disabled, send, close, s
   };
   return (
     <Modal
-      open onClose={close} size="m" tone={danger ? "danger" : "default"} title={title} code={code}
+      open onClose={cancel} size="m" tone={danger ? "danger" : "default"} title={title} code={code}
       footer={(
         <>
-          <Button onClick={close} data-autofocus={button === "Remove" ? "" : undefined}>Cancel</Button>
+          <Button onClick={cancel} disabled={busy} data-autofocus={button === "Remove" ? "" : undefined}>Cancel</Button>
           <Button type="submit" form="dialog" variant={danger ? "danger" : "primary"} disabled={busy || disabled}>{button}</Button>
         </>
       )}
@@ -1437,9 +1439,11 @@ function Panel() {
   const removed = useRef(false);
   const main = useRef(null);
   const bar = useRef(null);
-  const finish = (failure, text) => {
-    removed.current = !!(dialog?.remove || dialog?.gone);
-    setDialog(null);
+  const finish = (failure, text, active) => {
+    if (active) {
+      removed.current = !!(active.remove || active.gone);
+      setDialog((cur) => (cur === active ? null : cur));
+    }
     setNote(failure ? { tone: "alert", label: { 409: "Not saved", 500: "Not applied" }[failure.code] ?? "Failed", text: failure.message } : text && { tone: "info", label: "Done", text });
     reload();
   };
@@ -1593,7 +1597,7 @@ function Panel() {
           </div>
           {shell ? <TerminalPanel key={shell.id} box={shell.id} label={shell.name} onClose={() => setShell(null)} /> : null}
           <Bar graph={graph} at={at} problems={all.length} onSettings={() => setSettings(true)} />
-          {dialog ? <dialog.Is {...dialog} close={() => setDialog(null)} saved={finish} /> : null}
+          {dialog ? <dialog.Is {...dialog} close={() => setDialog(null)} saved={(failure, text) => finish(failure, text, dialog)} /> : null}
           {settings ? <Settings brand={brand} setBrand={setBrand} mode={mode} setMode={setMode} close={() => setSettings(false)} /> : null}
         </View.Provider>
       ) : error ? null : <div className="empty"><Loader label="Loading" /></div>}
