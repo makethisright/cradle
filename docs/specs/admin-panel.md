@@ -12,7 +12,7 @@ A page on the root domain shows a tenant's endpoints, boxes, networks, services,
 - An admin makes a prefab service in one form, and types its secret into it. They need no shell on the host, and can't reach any other file there.
 - The panel is a plugin. The core doesn't import it, and it works without other plugins except the proxy plugin for authentication.
 
-Not in v1: making, changing or removing networks, and services with `Unit=` or `Exit=`, logs, live traffic, and a layout that you arrange and save.
+Not in v1: making, changing or removing networks, and services with manual `Unit=` or `Exit=`, logs, live traffic, and a layout that you arrange and save.
 
 ## The graph
 
@@ -100,11 +100,11 @@ This is a warning rather than an error because the service must exist before it 
 
 ### Making a service
 
-The form is generated from `ServiceType.Settings`, like the CLI flags, so new types need no panel code. For `inject`, the form has:
+The form is generated from `ServiceType.Settings`, like the CLI flags, so new types need no panel code. For `inject` and `wireguard`, the form has:
 
-- a name and the type's settings; file settings let you pick an existing tenant secret or add a new one;
-- the exit that it reaches its upstream through. `direct` is selected;
-- the networks that can use it.
+- a name and the type's settings; file settings let you pick an existing tenant secret or add a new one (for `wireguard`, `ConfigFile=` is multi-line and an IPv4 `DNS=` line in a pasted config pre-fills the exit's `DNS` field);
+- the exit that it reaches its upstream or peer through. `direct` is selected;
+- the networks that can use it (for an exit, as their `default` route, requiring confirmation if it replaces one).
 
 The daemon saves the secret first, then applies the service and its routes in one change. The form only adds new secrets and never replaces existing ones. If the change fails, the daemon deletes the new secret. Because the service and its routes are saved together, it starts with its upstream route in place.
 
@@ -211,7 +211,7 @@ Some settings would give a visitor the host. For example, `ValueFile=/etc/shadow
 | `internal/panel/web` | The page: React, which the design system already uses, with `@xyflow/react` for the graph and `@dagrejs/dagre` for the layout, and `@xterm/xterm` for the terminal. |
 | `nix/pages.nix` | Builds the page into one script and one stylesheet, which the daemon embeds. Nothing is loaded from other hosts. |
 
-`core.Boxes` gets `List`, which includes plugin-added box details such as port URLs and whether the box is unresponsive.
+`core.Boxes` gets `List` (which includes plugin-added box details such as port URLs and whether the box is unresponsive) and `Command` (for the shell).
 
 The panel defines interfaces for the three other plugins it uses, like `mcp` does with `Approvers`. `cmd/cradle` wires them together:
 
@@ -252,10 +252,12 @@ Without `Secrets`, the panel makes no services. Without `Credentials`, it shows 
 | `POST /secrets`, `POST /secrets/{name}`, `POST /secrets/{name}/remove` | Adds, replaces or removes a secret. The value is in the body, never in a URL. |
 | `POST /credentials`, `POST /credentials/remove` | Sets or removes a credential. Its tenant, box, name and value are in the body. |
 | `POST /boxes/{name}/{action}`, `POST /services/{name}/restart` | The other actions. |
+| `POST /boxes/{name}/ports`, `POST /boxes/{name}/ports/remove` | Exposes or removes a port of a box. |
+| `GET /boxes/{name}/shell` | Opens the interactive PTY shell WebSocket in a running box. |
 
 The core adds unit management and service status because only `internal/server` previously controlled units:
 
-- `core.Boxes` gets `Start`, `Stop` and `Restart`, which can also return without waiting for systemd.
+- `core.Boxes` gets `Start`, `Stop` and `Restart`, which can also return without waiting for systemd, and `Command` for running an interactive shell.
 - `core.Services` restarts a service and queries systemd in one call for the unit states of a tenant's services.
 - `conf` accepts `secret:<name>` for file settings and resolves it to the tenant's secret path. The `secret` plugin checks that referenced secrets exist.
 
@@ -273,6 +275,8 @@ Each step was one PR, and works on its own:
 6. Making services and setting secrets in the panel.
 7. Making, changing and removing boxes, and the list of routes.
 8. The credentials of boxes.
+
+Later PRs added live box metrics, exposing/unexposing ports, the interactive box shell, selectable themes, the daemon version in Settings, and the `wireguard` service type.
 
 ## Acceptance tests
 

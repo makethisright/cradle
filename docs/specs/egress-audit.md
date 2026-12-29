@@ -18,7 +18,7 @@ Not in v1: detecting suspicious patterns, alerts, reading TLS handshakes, a comm
 | :--- | :--- | :--- |
 | `network` | `Egress=audit\|enforce` | What happens to connections to addresses that were not looked up. `audit` (default) records and allows them. `enforce` records and drops them. |
 
-`cradle` must reject `Egress=` on a network without routes. A change applies to a box when it starts again.
+`cradle` must reject `Egress=` on a network without routes. Detaching a network's last route clears `Egress=` automatically. A change applies to a box when it starts again.
 
 On a network without a `default` route, the router drops these connections in both modes. The records show the attempts.
 

@@ -65,7 +65,7 @@ Route=default portal:web-egress
 - a route targeting a `portal` that does not exist in the same tenant;
 - removing a `portal` while a `network` or `service` still routes to it.
 
-Domain allow/deny rules are **not** stored as `settings` key-value lines on the `portal` object: they have per-rule audit context (`reason`, `decided_by`, `decided_via`, `meta`) and may number in the hundreds, so they live in `portal.rules` in PostgreSQL alongside `portal.audit_log`. Removing a portal deletes its `portal.rules` (while preserving or optionally pruning `portal.audit_log`—see [Database schema](#database-schema)).
+Domain allow/deny rules are **not** stored as `settings` key-value lines on the `portal` object: they have per-rule audit context (`reason`, `decided_by`, `decided_via`, `meta`) and may number in the hundreds, so they live in `portal.rules` in PostgreSQL alongside `portal.audit_log`. Removing a portal deletes its `portal.rules` (while preserving or optionally pruning `portal.audit_log`—see [Database schema](#database-schema-portal-schema)).
 
 ### Leases
 

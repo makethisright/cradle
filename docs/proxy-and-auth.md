@@ -39,14 +39,14 @@ cradle-proxy serve --site boxes.example.com=unix:/run/cradle/links/local.sock
 ### Exposing Ports
 
 ```sh
-cradle expose web app=8000              # https://app.web.<domain> + image default labels
+cradle expose web app=8000              # https://app.web.<domain> (no ports: image default labels)
 cradle expose --public web site=8788    # public port; app stays private
 cradle unexpose web site                # remove one port
 cradle unexpose web                     # remove all ports
 ```
 
 - Each exposed port is served at `<name>.<box>.<root domain>`, covered by one `*.<root domain>` wildcard DNS record. Bare `<box>.<root domain>` returns **404**.
-- Images may declare default ports with `cyac.nullvoid.space/expose.<name>=<port>` labels, read at seed time. CLI ports override matching labels.
+- Images may declare default ports with `cyac.nullvoid.space/expose.<name>=<port>` labels, read at seed time and exposed when `cradle expose <box>` is run with no ports given. Passing `<pname>=<port>` arguments exposes only those ports (plus any already exposed).
 - `--public` opens the specified ports to anyone. The proxy still strips its own credentials there. Running `expose` again without `--public` makes a port private.
 - `/__cradle/` belongs to the proxy on every host, public ones included: nothing under it reaches a box. A private host answers its login handoff there and **404** for the rest.
 - The root domain serves a splash page at `/`, login at `/__cradle/login`, [access requests](networking-and-services.md#access-requests) at `/__cradle/requests` and the [admin panel](admin-panel.md) at `/__cradle/panel` if it is the endpoint of `--pages`, `/ca.crt` on port **80** in local-CA mode, and **404** elsewhere.
@@ -83,7 +83,7 @@ cradle grant rm <id>
 - `cradle token create` makes a token with one grant for each `--endpoint`. Without `--endpoint`, it uses the daemon's first endpoint, or the `--pages` endpoint for `--allow approve` and `--allow admin`. `cradle grant add` gives it more. These end with the token at the latest.
 - A grant with `--allow admin` is for a tenant's [admin panel](admin-panel.md). It opens no hosts and approves no requests by itself, but the panel has a shell in each box and can make ports public.
 - `cradle grant add <method>:<who>` takes any identity, for login methods that are added to the proxy.
-- A grant for a port needs the port to be exposed at that endpoint. `unexpose` deletes it, and so does an `expose` that moves the port to another endpoint. Exposing the port again doesn't bring the grant back. Grants for a box stay until `cradle rm --purge`, and a tenant with grants can't be removed.
+- A grant for a port needs the port to be exposed at that endpoint. `unexpose` deletes it, and so does an `expose` that moves the port to another endpoint. Exposing the port again doesn't bring the grant back. Grants for a box stay until `cradle rm --purge`, and a tenant with live (unexpired) grants can't be removed; expired grants are deleted when the tenant is removed.
 - A token is deleted with its last grant.
 - Grants and tokens are stored in SQLite at `/var/lib/cradle/tokens.db` (root, mode **0600**). The proxy receives only the grants of its endpoint, and SHA-256 hashes of tokens.
 

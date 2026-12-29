@@ -118,7 +118,7 @@ To release:
 
 ## Testing Status
 
-CI (`.github/workflows/go.yml`) runs `gofmt`, `go vet`, `go test`, and `staticcheck` on every pull request and push to `main`. `go test` checks golden outputs for `internal/units` and `internal/render`, and validates rendered nftables scripts with `nft -c` when `nft` and user namespaces are available.
+CI (`.github/workflows/go.yml`) builds `.#cradle` and runs `gofmt`, `go vet`, `go test`, `staticcheck`, and `deadcode` (warning annotations, non-failing) on every pull request and push to `main`. `go test` checks golden outputs for `internal/units` and `internal/render`, and validates rendered nftables scripts with `nft -c` when `nft` and user namespaces are available.
 
 ### Tested
 
@@ -145,7 +145,7 @@ CI (`.github/workflows/go.yml`) runs `gofmt`, `go vet`, `go test`, and `staticch
 ### Not Built Yet
 
 - API socket authentication (beyond the `SO_PEERCRED` root check on state updates).
-- Terminal resize forwarding and exit status propagation in `cradle exec`.
+- Terminal resize forwarding and exit status propagation in `cradle exec` (the admin panel shell supports both).
 - SSH front door.
 - Cloud Hypervisor `--landlock` confinement.
 - Auto-starting stopped boxes on proxy request.

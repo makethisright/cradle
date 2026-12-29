@@ -120,11 +120,11 @@ cradle rm web --purge                             # and destroys them
 | `cradle service ls\|new\|set\|show\|rm\|restart` | The same for services. `restart` restarts what the service runs. |
 | `cradle attach <client> <service> [<name>...]` | Routes names to a service. `<client>` is a network, or `service:<name>`. Without names, an exit becomes the `default` route, and any other service gets `<service>.cyac.internal`. |
 | `cradle detach <client> <service> [<name>...]` | Removes these routes, or all routes from the client to the service. |
-| `cradle tenant ls\|new\|rm` | Tenants. A tenant that still has objects, grants or credentials can't be removed. |
+| `cradle tenant ls\|new\|rm` | Tenants. A tenant that still has objects, live grants, credentials or secrets can't be removed (expired grants are deleted with the tenant). |
 
 `attach` replaces a route of the same name, because a client has one route per name. It must not replace the `default` route unless `--replace` is given: this would move all other traffic to another exit.
 
-`Egress=enforce` needs a route. Before the last route of such a network can be detached, `Egress=` must be cleared with `cradle network set <network> --egress ''`.
+`Egress=enforce` needs a route. Detaching a network's last route clears `Egress=` automatically.
 
 ## Security
 

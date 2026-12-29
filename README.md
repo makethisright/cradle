@@ -27,7 +27,7 @@ cradle restart web
 cradle ls                               # the context's tenant (-A: every tenant)
 cradle exec web                         # PTY shell (over vsock)
 cradle console web                      # serial console (Ctrl-] or Enter ~ . detaches)
-cradle expose web app=8000              # https://app.web.<domain> + image defaults
+cradle expose web app=8000              # https://app.web.<domain> (no ports: image defaults)
 cradle expose --public web site=8788    # public port, open to anyone
 cradle token create web --note laptop   # prints secret and browser login URL
 cradle unexpose web site
@@ -68,10 +68,10 @@ The pipeline from settings to running box uses one package per stage. `conf`, `u
 | `internal/proxy/plugin`, `internal/proxy/grants` | Plugin: endpoints, exposed ports, and the SQLite store of grants and tokens. |
 | `internal/pages` | HTML pages of the proxy and the daemon. |
 | `internal/core` | What plugins use of the daemon: objects, the firewall and boxes. `core/objects` changes objects and updates the host, `core/firewall` has the rules that say who reaches what, `core/boxes` reports on running boxes. |
-| `internal/credential`, `internal/metrics`, `internal/export` | Plugins: credentials for boxes, box metrics, and exporting and importing boxes. |
+| `internal/credential`, `internal/secret`, `internal/metrics`, `internal/export` | Plugins: credentials for boxes, secrets for services, box metrics, and exporting and importing boxes. |
 | `internal/mcp` | Plugin: the boxes' MCP servers, access requests with their SQLite store, and the page to approve them. |
 | `internal/panel` | Plugin: the admin panel. |
-| `internal/servicetype/inject` | Service type: what `cradle service new --type inject` runs. |
+| `internal/servicetype/inject`, `internal/servicetype/wireguard` | Service types: what `cradle service new --type inject\|wireguard` runs. |
 | `internal/sqlite` | Opens the SQLite databases of the core and the plugins. |
 | `internal/server`, `internal/api`, `internal/httpapi`, `internal/client` | Daemon Unix socket API, and client. |
 | `internal/agent`, `cmd/cradle-init` | Static VM PID 1, initramfs builder, and vsock exec/proxy agent. |

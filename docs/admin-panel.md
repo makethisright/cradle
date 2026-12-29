@@ -16,7 +16,7 @@ Open the printed login link once in each browser that uses the panel. The token 
 - **List** shows the same information as text. Phones open in **List** view by default.
 - **Ports** lists the exposed ports with their URLs, and the ports that images declare but that aren't exposed. The details of a box show its ports and the routes of its network.
 - The page refreshes the graph every **5 seconds** while visible. Dragged nodes reset their position on reload.
-- **Settings**, at the right of the status bar, picks the theme of the panel and dark or light mode. The browser keeps the choice. The host decides [which themes there are](installation.md).
+- **Settings**, at the right of the status bar, picks the theme of the panel and dark or light mode, and shows the daemon's version. The browser keeps the theme choice. The host decides [which themes there are](installation.md).
 
 ## Actions
 
@@ -108,7 +108,7 @@ The panel manages the same [credentials](boxes-and-runtimes.md#credentials) as `
 - **Override** sets a credential for one box, which it then gets instead of the one for all boxes.
 - **Secrets** lists all credentials of the tenant, and which boxes use them. The page never shows their values.
 - A value can have several lines. The page adds a line break at the end of such a value if there is none.
-- The credentials of a box that can't be used, or that was removed without destroying its disks, are listed, but can't be changed.
+- The credentials of a box that can't be used, or that was removed without destroying its disks, are listed, but can't be changed in the panel (`cradle credential rm` can still remove those of a removed box).
 
 ## Problems
 

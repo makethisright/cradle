@@ -159,4 +159,4 @@ cradle credential ls dev
 cradle credential rm dev ssh-authorized-keys
 ```
 
-`<file>` defaults to stdin (`-`). The daemon writes requested credentials to `/run/cyac/credentials/<name>` (directory **0700**, files **0600**, root-owned) via the guest agent's HTTP file API. It updates or removes them on the same schedule as `box.json`. Images without matching labels receive nothing.
+`<file>` defaults to stdin (`-`). The daemon writes requested credentials to `/run/cyac/credentials/<name>` (directory **0700**, files **0600**, root-owned) via the guest agent's HTTP file API. It updates or removes them on the same schedule as `box.json`. Images without matching labels receive nothing. Credentials kept after `cradle rm` (without `--purge`) can still be removed with `cradle credential rm <box> <name>`.

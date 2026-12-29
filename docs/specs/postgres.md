@@ -200,7 +200,7 @@ Because `mcp` and `core` now live in the same database, the existing `approving`
 
 ### `portal`
 
-Defined in full in [Portals](portals.md#database-schema): `portal.rules`, `portal.audit_log`, `portal.observed`, and `portal.dns_cache`. Raw per-lookup logs go to structured stdout/journald (for VictoriaLogs / Vector / SIEM), and time-series rates go to Prometheus `/metrics` (for VictoriaMetrics / Prometheus), keeping PostgreSQL purely OLTP and compact inventory.
+Defined in full in [Portals](portals.md#database-schema-portal-schema): `portal.rules`, `portal.audit_log`, `portal.observed`, and `portal.dns_cache`. Raw per-lookup logs go to structured stdout/journald (for VictoriaLogs / Vector / SIEM), and time-series rates go to Prometheus `/metrics` (for VictoriaMetrics / Prometheus), keeping PostgreSQL purely OLTP and compact inventory.
 
 ## Configuration and NixOS
 
