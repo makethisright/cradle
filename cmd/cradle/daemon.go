@@ -36,6 +36,7 @@ import (
 	"github.com/makethisright/cradle/internal/server"
 	"github.com/makethisright/cradle/internal/state"
 	"github.com/makethisright/cradle/internal/units"
+	"github.com/makethisright/cradle/internal/version"
 )
 
 // linkDir has the socket of each endpoint, <name>.sock.
@@ -105,7 +106,7 @@ func daemon(o daemonOptions) error {
 		return err
 	}
 	defer lockFile.Close()
-	slog.Info("cradle daemon starting", "version", version, "state_dir", stateDir, "socket", o.Socket)
+	slog.Info("cradle daemon starting", "version", version.String(), "state_dir", stateDir, "socket", o.Socket)
 
 	var objs *objects.Objects
 	var done synced

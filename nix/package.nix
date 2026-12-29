@@ -13,6 +13,7 @@
   procps,
   wireguard-tools,
   pages,
+  commit ? "",
   # The look of the proxy's pages: any theme cy-design-system has.
   theme ? "cy",
   # The themes the admin panel offers besides it.
@@ -48,7 +49,9 @@ buildGoModule {
       ../internal
     ];
   };
-  ldflags = [ "-X main.version=${version}" ];
+  ldflags = [
+    "-X github.com/makethisright/cradle/internal/version.Release=${version}"
+  ] ++ lib.optional (commit != "") "-X github.com/makethisright/cradle/internal/version.Commit=${commit}";
   vendorHash = "sha256-UsEJ9Xsi7G29b0UzUuUziH3n8pbPzwqD765EefNUFhI=";
   subPackages = [
     "cmd/cradle"

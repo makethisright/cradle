@@ -10,6 +10,7 @@ import (
 	"github.com/makethisright/cradle/internal/api"
 	"github.com/makethisright/cradle/internal/conf"
 	"github.com/makethisright/cradle/internal/core"
+	"github.com/makethisright/cradle/internal/version"
 )
 
 // Graph is the tenant view sent to the panel. Output is deterministic for the
@@ -17,6 +18,7 @@ import (
 type Graph struct {
 	Tenants  []string `json:"tenants"` // tenants the caller may view
 	Tenant   string   `json:"tenant"`
+	Version  string   `json:"version,omitempty"` // daemon release and commit
 	Nodes    []*Node  `json:"nodes"`
 	Edges    []*Edge  `json:"edges"`
 	Problems []string `json:"problems,omitempty"` // graph-wide errors
@@ -89,7 +91,7 @@ func (p *Plugin) graph(tenant string) (*Graph, error) {
 	if err != nil {
 		return nil, err
 	}
-	g := &Graph{Tenant: tenant, DefaultImage: conf.DefaultImage, Nodes: []*Node{}, Edges: []*Edge{}, Endpoints: p.endpoints()}
+	g := &Graph{Tenant: tenant, Version: version.String(), DefaultImage: conf.DefaultImage, Nodes: []*Node{}, Edges: []*Edge{}, Endpoints: p.endpoints()}
 	boxes, err := p.boxes.List(tenant)
 	if err != nil {
 		slog.Error("the admin panel: listing the boxes", "error", err)

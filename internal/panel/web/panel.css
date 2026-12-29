@@ -33,6 +33,7 @@ a { color: var(--info-text); }
 .choice__swatch span { position: absolute; left: 8px; bottom: 8px; width: 24px; height: 6px; background: var(--accent); border: var(--stroke-hair) solid var(--accent-edge); }
 .choice__name, .choice__hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .choice__hint { font-size: 12px; line-height: 16px; color: var(--ink-muted); }
+.settings__version { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); margin-top: var(--space-4); padding-top: var(--space-3); border-top: var(--stroke-hair) solid var(--hairline); }
 .cy-table .cy-table__code { white-space: normal; overflow-wrap: anywhere; }
 
 #panel .cy-table :is(td, th) { vertical-align: top; }
