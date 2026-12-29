@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -13,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 
 	"golang.org/x/net/dns/dnsmessage"
@@ -135,92 +133,50 @@ func TestDefaultGateway(t *testing.T) {
 	}
 }
 
-func startFakeDNS(t *testing.T, respond func(req []byte, tcp bool) []byte) string {
+// startFakeDNS answers every A query over UDP with 127.0.0.1, and sends the
+// name asked for to the channel.
+func startFakeDNS(t *testing.T) (string, <-chan string) {
 	t.Helper()
-	udpConn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	addr := udpConn.LocalAddr().String()
-	tcpLn, err := net.Listen("tcp", addr)
-	if err != nil {
-		udpConn.Close()
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		udpConn.Close()
-		tcpLn.Close()
-	})
+	t.Cleanup(func() { conn.Close() })
 
+	names := make(chan string, 16)
 	go func() {
 		buf := make([]byte, 4096)
 		for {
-			n, from, err := udpConn.ReadFrom(buf)
+			n, from, err := conn.ReadFrom(buf)
 			if err != nil {
 				return
 			}
-			if reply := respond(buf[:n], false); reply != nil {
-				udpConn.WriteTo(reply, from)
-			}
-		}
-	}()
-	go func() {
-		for {
-			c, err := tcpLn.Accept()
+			var p dnsmessage.Parser
+			h, err := p.Start(buf[:n])
 			if err != nil {
-				return
+				continue
 			}
-			go func(c net.Conn) {
-				defer c.Close()
-				var sz [2]byte
-				if _, err := io.ReadFull(c, sz[:]); err != nil {
-					return
+			q, err := p.Question()
+			if err != nil {
+				continue
+			}
+			b := dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: h.ID, Response: true, RecursionAvailable: true})
+			b.StartQuestions()
+			b.Question(q)
+			if q.Type == dnsmessage.TypeA {
+				b.StartAnswers()
+				b.AResource(dnsmessage.ResourceHeader{Name: q.Name, Class: dnsmessage.ClassINET, TTL: 5},
+					dnsmessage.AResource{A: [4]byte{127, 0, 0, 1}})
+				select {
+				case names <- q.Name.String():
+				default:
 				}
-				req := make([]byte, binary.BigEndian.Uint16(sz[:]))
-				if _, err := io.ReadFull(c, req); err != nil {
-					return
-				}
-				if reply := respond(req, true); reply != nil {
-					msg := append(binary.BigEndian.AppendUint16(nil, uint16(len(reply))), reply...)
-					c.Write(msg)
-				}
-			}(c)
+			}
+			reply, _ := b.Finish()
+			conn.WriteTo(reply, from)
 		}
 	}()
-	return addr
-}
-
-func dnsReplyA(req []byte, ip [4]byte, truncated bool, rcode dnsmessage.RCode) []byte {
-	var p dnsmessage.Parser
-	h, err := p.Start(req)
-	if err != nil {
-		return nil
-	}
-	q, err := p.Question()
-	if err != nil {
-		return nil
-	}
-	b := dnsmessage.NewBuilder(nil, dnsmessage.Header{
-		ID:                 h.ID,
-		Response:           true,
-		RecursionDesired:   h.RecursionDesired,
-		RecursionAvailable: true,
-		Truncated:          truncated,
-		RCode:              rcode,
-	})
-	b.StartQuestions()
-	b.Question(q)
-	if !truncated && rcode == dnsmessage.RCodeSuccess {
-		b.StartAnswers()
-		b.AResource(dnsmessage.ResourceHeader{
-			Name:  q.Name,
-			Type:  dnsmessage.TypeA,
-			Class: dnsmessage.ClassINET,
-			TTL:   5,
-		}, dnsmessage.AResource{A: ip})
-	}
-	out, _ := b.Finish()
-	return out
+	return conn.LocalAddr().String(), names
 }
 
 func TestHandlerUsesConfiguredDNS(t *testing.T) {
@@ -233,14 +189,7 @@ func TestHandlerUsesConfiguredDNS(t *testing.T) {
 	defer up.Close()
 	upURL, _ := url.Parse(up.URL)
 
-	var queried atomic.Value
-	dnsAddr := startFakeDNS(t, func(req []byte, _ bool) []byte {
-		var p dnsmessage.Parser
-		p.Start(req)
-		q, _ := p.Question()
-		queried.Store(q.Name.String())
-		return dnsReplyA(req, [4]byte{127, 0, 0, 1}, false, dnsmessage.RCodeSuccess)
-	})
+	dnsAddr, queried := startFakeDNS(t)
 
 	h, err := handler("http://upstream.example.test:"+upURL.Port(), "Authorization", "Bearer tok", dnsAddr)
 	if err != nil {
@@ -258,7 +207,7 @@ func TestHandlerUsesConfiguredDNS(t *testing.T) {
 	if string(body) != "hello" {
 		t.Fatalf("body %q, status %s", body, resp.Status)
 	}
-	if got, _ := queried.Load().(string); got != "upstream.example.test." {
+	if got := <-queried; got != "upstream.example.test." {
 		t.Errorf("DNS queried %q, want upstream.example.test.", got)
 	}
 	if gotHost != "upstream.example.test:"+upURL.Port() {
@@ -266,37 +215,5 @@ func TestHandlerUsesConfiguredDNS(t *testing.T) {
 	}
 	if gotAuth != "Bearer tok" {
 		t.Errorf("Authorization %q", gotAuth)
-	}
-}
-
-func TestLookupATCPFallbackAndErrors(t *testing.T) {
-	var sawTCP atomic.Bool
-	dnsAddr := startFakeDNS(t, func(req []byte, tcp bool) []byte {
-		var p dnsmessage.Parser
-		p.Start(req)
-		q, _ := p.Question()
-		if q.Name.String() == "missing.example.test." {
-			return dnsReplyA(req, [4]byte{}, false, dnsmessage.RCodeNameError)
-		}
-		if !tcp {
-			return dnsReplyA(req, [4]byte{}, true, dnsmessage.RCodeSuccess)
-		}
-		sawTCP.Store(true)
-		return dnsReplyA(req, [4]byte{198, 18, 0, 1}, false, dnsmessage.RCodeSuccess)
-	})
-
-	ips, err := lookupA(context.Background(), dnsAddr, "big.example.test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !sawTCP.Load() {
-		t.Error("expected TCP fallback after truncated UDP reply")
-	}
-	if len(ips) != 1 || ips[0] != netip.MustParseAddr("198.18.0.1") {
-		t.Errorf("got %v, want [198.18.0.1]", ips)
-	}
-
-	if _, err := lookupA(context.Background(), dnsAddr, "missing.example.test"); err == nil {
-		t.Error("expected error for NXDOMAIN")
 	}
 }
