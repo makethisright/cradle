@@ -256,7 +256,7 @@ A type is a package below `internal/servicetype` that imports only `conf`. The r
 
 To add a type, write its package, and add it to `serviceTypes` in `cmd/cradle`. If a type is removed, services that have it can't be used, and show that. Others aren't affected.
 
-A type can't be an exit so far, because `Process` has no interface or `CAP_NET_ADMIN`.
+A type can also be an exit by setting `Exit` on `ServiceType`, with `Stop` and `NetAdmin` on `Process` (such as `wireguard`). A process with `Stop` is a oneshot: systemd retries it, and `objects` doesn't wait for it. If a setting has `CheckFile`, the `secret` plugin checks the secrets that services use for it.
 
 ### `mcp`
 

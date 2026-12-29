@@ -246,12 +246,16 @@ func (s *Server) attach(r *http.Request) (any, error) {
 		names := req.Names
 		if len(names) == 0 {
 			service := conf.FullName(req.Service, conf.TenantOf(name))
-			sv, err := st.Object(conf.KindService, service)
-			if err != nil && req.Service != conf.DirectService {
-				return err
+			if s := st.Config.Services[service]; s != nil {
+				names = []string{s.RouteName()}
+			} else {
+				sv, err := st.Object(conf.KindService, service)
+				if err != nil && req.Service != conf.DirectService {
+					return err
+				}
+				sv.Name = cmp.Or(sv.Name, service)
+				names = []string{sv.RouteName()}
 			}
-			sv.Name = cmp.Or(sv.Name, service)
-			names = []string{sv.RouteName()}
 		}
 		return o.Attach(req.Service, names, req.Replace)
 	}))

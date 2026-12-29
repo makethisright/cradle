@@ -85,7 +85,7 @@ export function routeOf({ nodes, edges }, from, name) {
 //   cut      networks losing their last route (and their router link)
 //   restart  running boxes on networks gaining their first route, which need a
 //            restart to pick up their gateway and resolver
-export function effects({ nodes, edges }, changes) {
+export function effects({ nodes, edges }, changes, { exitChanged = false } = {}) {
   const id = (name) => nodes.find((n) => n.kind === "service" && n.name === name)?.id;
   // count returns the number of matching routes before and after changes.
   const count = (match) => {
@@ -98,7 +98,7 @@ export function effects({ nodes, edges }, changes) {
     return { name, boxes, first: !before && after, last: before && !after };
   });
   return {
-    breaks: nodes.some((n) => {
+    breaks: exitChanged || nodes.some((n) => {
       const [before, after] = count((_, to) => to === n.id);
       return n.direct && !before !== !after;
     }),

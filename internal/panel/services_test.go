@@ -243,3 +243,115 @@ func TestServiceNotApplied(t *testing.T) {
 		t.Errorf("%d %s: %q", w.Code, w.Body, got)
 	}
 }
+
+func TestWireGuardService(t *testing.T) {
+	objs, _, h := testPanel(t, admins{"default", "acme"})
+	const validWG = "[Interface]\nPrivateKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\nAddress = 10.64.0.2/32\nDNS = 10.64.0.1\n\n[Peer]\nPublicKey = BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA=\nAllowedIPs = 0.0.0.0/0\nEndpoint = 198.51.100.1:51820\n"
+	wgBody := func(extra map[string]any) string {
+		body := map[string]any{
+			"tenant":   "default",
+			"name":     "mullvad",
+			"type":     "wireguard",
+			"settings": map[string]string{"ConfigFile": "secret:mullvad", "DNS": "10.64.0.1"},
+			"secrets":  map[string]string{"mullvad": validWG},
+			"via":      "direct",
+		}
+		for k, v := range extra {
+			body[k] = v
+		}
+		return string(must(json.Marshal(body)))
+	}
+
+	// Rejects invalid wg-quick configs, host paths, explicit Exit=, bad DNS, and
+	// replacing a network's default route without replace:true — leaving no secret.
+	for name, extra := range map[string]map[string]any{
+		"bad wg config":          {"secrets": map[string]string{"mullvad": "[Interface]\nPrivateKey = K\n"}},
+		"hook in wg config":      {"secrets": map[string]string{"mullvad": "[Interface]\nAddress = 10.0.0.2/32\nPostUp = id\n"}},
+		"host path":              {"settings": map[string]string{"ConfigFile": "/etc/wg/mullvad.conf"}},
+		"explicit exit":          {"settings": map[string]string{"ConfigFile": "secret:mullvad", "Exit": "wg0"}},
+		"bad dns":                {"settings": map[string]string{"ConfigFile": "secret:mullvad", "DNS": "nope"}},
+		"existing default route": {"networks": []string{"dev"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if w := post(h, "/services", wgBody(extra)); w.Code != 400 {
+				t.Errorf("%d %s", w.Code, w.Body)
+			}
+			if got := settingsOf(objs, "mullvad"); got != nil || secretsOf(t, h, "default") != nil {
+				t.Errorf("left state behind: settings=%q secrets=%q", got, secretsOf(t, h, "default"))
+			}
+		})
+	}
+
+	// DNS= is still rejected on non-exit types.
+	if w := post(h, "/services", `{"tenant":"default","name":"new","type":"echo","settings":{"Key":"secret:k","DNS":"1.1.1.1"},"secrets":{"k":"x"},"via":"direct"}`); w.Code != 400 {
+		t.Fatalf("DNS on non-exit: %d %s", w.Code, w.Body)
+	}
+
+	// Creates a WireGuard exit replacing dev's default route when replace:true is set.
+	if w := post(h, "/services", wgBody(map[string]any{"networks": []string{"dev"}, "replace": true})); w.Code != http.StatusOK {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if got, want := settingsOf(objs, "mullvad"), []string{"Type=wireguard", "ConfigFile=secret:mullvad", "DNS=10.64.0.1", "Route=default service:direct"}; !slices.Equal(got, want) {
+		t.Errorf("settings = %q, want %q", got, want)
+	}
+	if got := routesOf(t, objs, conf.KindNetwork, "dev"); !slices.Contains(got, "default service:mullvad") || slices.Contains(got, "default service:vpn") {
+		t.Errorf("dev routes = %q", got)
+	}
+	if got := secretsOf(t, h, "default"); !slices.Equal(got, []string{"mullvad mullvad"}) {
+		t.Errorf("secrets = %q", got)
+	}
+
+	// Graph exposes it as an editable exit service with Route="default".
+	g := graphOf(t, h, "default")
+	i := slices.IndexFunc(g.Nodes, func(n *Node) bool { return n.ID == "service:mullvad" })
+	if i < 0 {
+		t.Fatal("missing service:mullvad in graph")
+	}
+	n := g.Nodes[i]
+	if n.Route != conf.DefaultRoute || n.Detail != "wireguard" || !slices.Contains(n.Actions, actionEdit) || !slices.Contains(n.Actions, actionRemove) {
+		t.Errorf("node = %+v", n)
+	}
+
+	// Another prefab service can route via the WireGuard exit.
+	if w := post(h, "/services", `{"tenant":"default","name":"prox","type":"echo","settings":{"Key":"secret:k"},"secrets":{"k":"x"},"via":"mullvad"}`); w.Code != http.StatusOK {
+		t.Fatalf("via wireguard: %d %s", w.Code, w.Body)
+	}
+	if got := routesOf(t, objs, conf.KindService, "prox"); !slices.Equal(got, []string{"default service:mullvad"}) {
+		t.Errorf("prox routes = %q", got)
+	}
+
+	// Replacing the secret rejects invalid wg-quick config and accepts a valid one.
+	if w := post(h, "/secrets/mullvad", `{"value":"not a wg config"}`); w.Code != 400 {
+		t.Errorf("invalid replace: %d %s", w.Code, w.Body)
+	}
+	if w := post(h, "/secrets/mullvad", string(must(json.Marshal(map[string]string{"value": validWG})))); w.Code != http.StatusOK {
+		t.Errorf("valid replace: %d %s", w.Code, w.Body)
+	}
+
+	// Editing DNS works and clearing it removes DNS=.
+	if w := post(h, "/services/mullvad", `{"settings":{"ConfigFile":"secret:mullvad","DNS":""}}`); w.Code != http.StatusOK {
+		t.Fatalf("edit DNS: %d %s", w.Code, w.Body)
+	}
+	if got, want := settingsOf(objs, "mullvad"), []string{"Type=wireguard", "ConfigFile=secret:mullvad", "Route=default service:direct"}; !slices.Equal(got, want) {
+		t.Errorf("after edit = %q, want %q", got, want)
+	}
+
+	// Creates a WireGuard exit in acme without replacing any default route.
+	if w := post(h, "/services", wgBody(map[string]any{"tenant": "acme", "networks": []string{"dev"}})); w.Code != http.StatusOK {
+		t.Fatalf("acme wg: %d %s", w.Code, w.Body)
+	}
+	if got := routesOf(t, objs, conf.KindNetwork, "dev.acme"); !slices.Equal(got, []string{"default service:mullvad"}) {
+		t.Errorf("dev.acme routes = %q", got)
+	}
+
+	// Removing mullvad once nothing routes to it succeeds.
+	if w := post(h, "/services/prox/remove", ""); w.Code != http.StatusOK {
+		t.Fatalf("remove prox: %d %s", w.Code, w.Body)
+	}
+	if w := post(h, "/routes", `{"from":"network:dev","changes":[{"name":"default","was":"mullvad","to":"direct"}]}`); w.Code != http.StatusOK {
+		t.Fatalf("move default: %d %s", w.Code, w.Body)
+	}
+	if w := post(h, "/services/mullvad/remove", ""); w.Code != http.StatusOK || settingsOf(objs, "mullvad") != nil {
+		t.Errorf("remove mullvad: %d %s", w.Code, w.Body)
+	}
+}

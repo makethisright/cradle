@@ -186,7 +186,31 @@ In the example below, `cradle`'s binaries are in `/usr/bin`. On NixOS, use `${co
 
 ### WireGuard
 
-`cradle-wg` creates a WireGuard interface from a `wg-quick` file. It adds no routes, because `cradle` does.
+`Type=wireguard` runs `cradle-wg` as an exit on `wg0`, configured from a `wg-quick` file:
+
+```sh
+cradle secret set mullvad ./mullvad.conf
+cradle service new mullvad --type wireguard --config-file secret:mullvad --dns 10.64.0.1
+cradle attach service:mullvad direct
+cradle attach dev mullvad
+```
+
+The [admin panel](admin-panel.md#services) does all of this in one form, including pasting the `wg-quick` configuration into a new secret.
+
+| Flag | Is |
+| :--- | :--- |
+| `--config-file` | Source of the `wg-quick` file: `secret:<secret>` or a host file path (readable by root; no spaces, quotes, or backslashes). Required. |
+| `--dns` | The IPv4 resolver to use through this exit (default `1.1.1.1` and `1.0.0.1`). |
+
+- IPv4 `Address=` and `MTU=` entries are applied; IPv6 addresses are skipped.
+- `DNS=` in the file is ignored by `cradle-wg`. Set it with `--dns` (the panel pre-fills it from the pasted config).
+- Hooks (`PreUp=`, etc.), `Table=`, and `SaveConfig=` are rejected.
+- The encrypted packets follow the service's own routes. A public endpoint needs `Route=default service:direct`.
+- Two interfaces must not use the same key.
+- `cradle` refuses a secret without a private key and a peer, or with a malformed key. It doesn't check a host file.
+- If the tunnel can't start, for example because the endpoint's name doesn't resolve, systemd tries again every few seconds. Changes don't wait for it: the panel and `systemctl status cradle-service@mullvad` tell whether it runs.
+
+If you prefer to manage your own systemd unit instead of `Type=wireguard`:
 
 ```sh
 cradle service new mullvad --unit mullvad.service --exit wg0 --dns 10.64.0.1
@@ -205,12 +229,6 @@ DynamicUser=yes
 AmbientCapabilities=CAP_NET_ADMIN
 CapabilityBoundingSet=CAP_NET_ADMIN
 ```
-
-- IPv4 `Address=` and `MTU=` entries are applied; IPv6 addresses are skipped.
-- `DNS=` in the file is ignored. Set it with `cradle service set <service> --dns`.
-- Hooks (`PreUp=`, etc.), `Table=`, and `SaveConfig=` are rejected.
-- The encrypted packets follow the service's own routes. A public endpoint needs `Route=default service:direct`.
-- Two interfaces must not use the same key.
 
 ## DNS
 

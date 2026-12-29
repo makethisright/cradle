@@ -1,6 +1,7 @@
 package render
 
 import (
+	"encoding/base64"
 	"fmt"
 	"net/netip"
 	"strconv"
@@ -34,6 +35,50 @@ func (t *Tunnel) Interface(ifname string) Plan {
 	return p
 }
 
+// CheckKeys fails if t can't work: without a PrivateKey= or a [Peer], or with a
+// malformed key. Its errors don't quote keys.
+func (t *Tunnel) CheckKeys() error {
+	var private, public bool
+	peers := 0
+	needsPublic := func() error {
+		if peers > 0 && !public {
+			return fmt.Errorf("[Peer] %d needs a PublicKey=", peers)
+		}
+		return nil
+	}
+	for line := range strings.Lines(t.SetConf) {
+		line = strings.TrimSpace(line)
+		if strings.EqualFold(line, "[peer]") {
+			if err := needsPublic(); err != nil {
+				return err
+			}
+			peers++
+			public = false
+			continue
+		}
+		k, v, _ := strings.Cut(line, " = ")
+		switch strings.ToLower(k) {
+		case "privatekey":
+			private = true
+		case "publickey":
+			public = true
+		case "presharedkey":
+		default:
+			continue
+		}
+		if key, err := base64.StdEncoding.Strict().DecodeString(v); err != nil || len(key) != 32 {
+			return fmt.Errorf("%s= is not a WireGuard key: want 32 bytes in base64", k)
+		}
+	}
+	switch {
+	case !private:
+		return fmt.Errorf("[Interface] needs a PrivateKey=")
+	case peers == 0:
+		return fmt.Errorf("needs a [Peer]")
+	}
+	return needsPublic()
+}
+
 // ParseWGQuick reads a wg-quick(8) file. Address=, DNS= and MTU= are
 // wg-quick's, so they come out of SetConf, as wg-quick strip does. The
 // hooks (PreUp= and the like), Table= and SaveConfig= are refused: hooks
@@ -53,7 +98,7 @@ func ParseWGQuick(data string) (*Tunnel, error) {
 		if strings.HasPrefix(line, "[") {
 			section = strings.ToLower(line)
 			if section != "[interface]" && section != "[peer]" {
-				return nil, fmt.Errorf("line %d: unknown section %s", i+1, line)
+				return nil, fmt.Errorf("line %d: want [Interface] or [Peer]", i+1) // line can be of another secret
 			}
 			conf.WriteString(line + "\n")
 			continue

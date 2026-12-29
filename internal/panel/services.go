@@ -41,6 +41,7 @@ type NewPrefab struct {
 	Type     string   `json:"type"`
 	Via      string   `json:"via"` // service used to reach upstream hosts
 	Networks []string `json:"networks"`
+	Replace  bool     `json:"replace"` // replace an existing default route on Networks
 }
 
 func (p *Plugin) addService(r *http.Request, by map[string]string) error {
@@ -73,9 +74,15 @@ func (p *Plugin) addService(r *http.Request, by map[string]string) error {
 			return core.Change{}, err
 		}
 		exit.Name = via
-		c.AddRules = []core.Rule{route(o.Kind, o.Name, exit)}
+		c.AddRules = []core.Rule{p.route(o.Kind, o.Name, exit)}
 		for _, n := range req.Networks {
-			c.AddRules = append(c.AddRules, route(conf.KindNetwork, conf.FullName(n, req.Tenant), o))
+			r := p.route(conf.KindNetwork, conf.FullName(n, req.Tenant), o)
+			if req.Replace && r.Name == conf.DefaultRoute {
+				if i := slices.IndexFunc(st.Rules, r.Replaces); i >= 0 && st.Rules[i] != r {
+					c.RemoveRules = append(c.RemoveRules, st.Rules[i])
+				}
+			}
+			c.AddRules = append(c.AddRules, r)
 		}
 		return c, nil
 	})
@@ -84,8 +91,8 @@ func (p *Plugin) addService(r *http.Request, by map[string]string) error {
 }
 
 // route builds the rule that cradle attach creates from kind/name to service.
-func route(kind, name string, service conf.Object) core.Rule {
-	return core.Rule{From: core.Ref{Kind: kind, Name: name}, Name: service.RouteName(), To: core.Ref{Kind: conf.KindService, Name: service.Name}}
+func (p *Plugin) route(kind, name string, service conf.Object) core.Rule {
+	return core.Rule{From: core.Ref{Kind: kind, Name: name}, Name: service.RouteName(p.types...), To: core.Ref{Kind: conf.KindService, Name: service.Name}}
 }
 
 func (p *Plugin) changeService(r *http.Request, by map[string]string) error {
@@ -173,6 +180,14 @@ func (p *Plugin) setPrefab(o *conf.Object, req Prefab) error {
 		default:
 			o.Set(s.Key, v)
 		}
+	}
+	if t.Exit != "" {
+		if v := settings["DNS"]; v == "" {
+			o.Set("DNS")
+		} else {
+			o.Set("DNS", v)
+		}
+		delete(settings, "DNS")
 	}
 	for key := range settings {
 		return fmt.Errorf("a service with Type=%s has no %s=", t.Name, key)

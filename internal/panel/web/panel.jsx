@@ -539,19 +539,44 @@ const plain = { spellCheck: false, autoCapitalize: "none", autoComplete: "off" }
 const serviceOption = (n) => ({ value: n.id, label: n.name, code: n.detail });
 
 // SecretValue accepts a single line because password inputs silently strip newlines.
-function SecretValue({ value, onChange, instead = " Use cradle secret set.", ...rest }) {
+function SecretValue({ value, onChange, onMultiline, instead = " Use cradle secret set.", ...rest }) {
   const [lines, setLines] = useState(false);
   return (
     <Field
       label="Value" type="password" value={value} hint="Single line. Not shown again." {...plain} {...rest} onChange={(e) => { setLines(false); onChange(e.target.value); }}
       onPaste={(e) => {
-        const more = e.clipboardData.getData("text").trim().includes("\n");
-        setLines(more);
-        if (more) e.preventDefault();
+        const pasted = e.clipboardData.getData("text");
+        const more = pasted.trim().includes("\n");
+        if (!more) return;
+        e.preventDefault();
+        if (onMultiline) onMultiline(pasted);
+        else setLines(true);
       }}
       error={lines ? `Multi-line values aren't supported here.${instead}` : undefined}
     />
   );
+}
+
+// dnsFromConfig returns the first IPv4 address from a wg-quick [Interface] DNS= line, or "".
+function dnsFromConfig(text) {
+  let section = "";
+  for (const raw of text.split("\n")) {
+    const line = raw.split("#")[0].trim();
+    if (!line) continue;
+    if (line.startsWith("[")) {
+      section = line.toLowerCase();
+      continue;
+    }
+    if (section !== "[interface]") continue;
+    const eq = line.indexOf("=");
+    if (eq < 0 || line.slice(0, eq).trim().toLowerCase() !== "dns") continue;
+    for (const part of line.slice(eq + 1).split(",")) {
+      const ip = part.trim();
+      const octets = ip.split(".");
+      if (octets.length === 4 && octets.every((o) => /^\d{1,3}$/.test(o) && Number(o) <= 255)) return ip;
+    }
+  }
+  return "";
 }
 
 const NEW = "new";
@@ -564,6 +589,8 @@ function ServiceDialog({ graph, node, ...dialog }) {
   const [name, setName] = useState(node?.name ?? "");
   const [settings, setSettings] = useState(() => Object.fromEntries((node?.settings ?? []).map((s) => [s.key, s.value])));
   const [added, setAdded] = useState({}); // the new secret of each setting with NEW
+  const [dnsTouched, setDnsTouched] = useState(Boolean(node));
+  const [sure, setSure] = useState(false);
   const type = types.find((t) => t.name === settings.Type) ?? types[0];
   // An empty tenant has no direct in its graph.
   const exits = graph.nodes.length ? graph.nodes.filter((n) => n.route === "default") : [{ id: "direct", name: "direct", detail: "internet" }];
@@ -583,29 +610,39 @@ function ServiceDialog({ graph, node, ...dialog }) {
   const host = `${name}.${ZONE}`;
   const exit = exits.find((n) => n.id === via).name;
   const chosen = networks.filter((n) => used.includes(n.id));
+  const risky = !node && !!type.exit && chosen.some((n) => routeOf(graph, n.id, "default"));
+  const hasNetworkRoutes = graph.edges.some((e) => e.kind === "route" && e.from.startsWith("network:"));
   const does = effects(graph, node ? [] : [
     { from: `service:${service}`, was: "", to: exit },
-    ...chosen.map((n) => ({ from: n.id, was: "", to: name })),
-  ]);
+    ...chosen.map((n) => ({ from: n.id, was: type.exit ? routeOf(graph, n.id, "default") : "", to: name })),
+  ], { exitChanged: !node && !!type.exit && hasNetworkRoutes });
   const boxes = [...new Set(chosen.flatMap((n) => boxesBehind(graph, n.id)))];
   const send = async () => {
     const body = {
-      settings: Object.fromEntries(type.settings.map((s) => [s.key, valueOf(s) === NEW && s.file ? `secret:${secretOf(s).name}` : valueOf(s).trim()])),
+      settings: Object.fromEntries([
+        ...type.settings.map((s) => [s.key, valueOf(s) === NEW && s.file ? `secret:${secretOf(s).name}` : valueOf(s).trim()]),
+        ...(type.exit ? [["DNS", (settings.DNS ?? "").trim()]] : []),
+      ]),
       secrets: Object.fromEntries(fresh.map((s) => [s.name, s.value])),
     };
     if (node) {
       await post(`/services/${service}`, body);
       return `Updated ${name}.`;
     }
-    await post("/services", { ...body, tenant, name, type: type.name, via: exit, networks: chosen.map((n) => n.name) });
-    return `Added ${name}.${chosen.length ? ` Boxes can reach it at http://${host}.` : ""}${restartText(does)}`;
+    await post("/services", { ...body, tenant, name, type: type.name, via: exit, networks: chosen.map((n) => n.name), replace: risky });
+    return `Added ${name}.${!type.exit && chosen.length ? ` Boxes can reach it at http://${host}.` : ""}${restartText(does)}`;
   };
-  const complete = name && type.settings.every((s) => !s.required || valueOf(s)) && fresh.every((s) => s.name && s.value);
+  const complete = name && type.settings.every((s) => !s.required || valueOf(s)) && fresh.every((s) => s.name && s.value) && (!risky || sure);
   return (
-    <Dialog {...dialog} send={send} title={node ? "Edit service" : "New service"} code={node ? `Service ${name}` : `Tenant ${tenant}`} disabled={!complete}>
-      {types.length > 1 && !node ? <Select label="Type" value={type.name} onChange={(t) => set("Type", t)} options={types.map((t) => ({ value: t.name, label: t.name }))} /> : null}
+    <Dialog {...dialog} send={send} title={node ? "Edit service" : "New service"} code={node ? `Service ${name}` : `Tenant ${tenant}`} danger={risky} disabled={!complete}>
+      {types.length > 1 && !node ? (
+        <Select
+          label="Type" value={type.name} onChange={(t) => { set("Type", t); setSure(false); }}
+          options={types.map((t) => ({ value: t.name, label: t.name, code: t.exit ? `exit ${t.exit}` : undefined }))}
+        />
+      ) : null}
       <p><code>{type.name}</code> is {type.about}.</p>
-      {node ? null : <Field label="Name" value={name} onChange={(e) => setName(e.target.value)} data-autofocus="" {...plain} code="Required" placeholder="api" />}
+      {node ? null : <Field label="Name" value={name} onChange={(e) => setName(e.target.value)} data-autofocus="" {...plain} code="Required" placeholder={type.exit ? "vpn" : "api"} />}
       {type.settings.map((s) => {
         const props = { label: s.key.replace(/([a-z])([A-Z])/g, "$1 $2"), value: valueOf(s), hint: sentence(s.usage), code: s.required ? "Required" : undefined };
         if (!s.file) return <Field key={s.key} {...props} {...plain} onChange={(e) => set(s.key, e.target.value)} />;
@@ -621,24 +658,62 @@ function ServiceDialog({ graph, node, ...dialog }) {
             {valueOf(s) === NEW ? (
               <>
                 <Field label="Secret name" value={secretOf(s).name} onChange={(e) => setSecret(s.key, { name: e.target.value })} {...plain} />
-                <SecretValue value={secretOf(s).value} onChange={(value) => setSecret(s.key, { value })} />
+                {s.multiline ? (
+                  <Field
+                    label="Value" multiline rows={8} value={secretOf(s).value} {...plain}
+                    hint="Can have several lines. Not shown again."
+                    placeholder={"[Interface]\nPrivateKey = ...\nAddress = 10.64.0.2/32\n\n[Peer]\nPublicKey = ...\nAllowedIPs = 0.0.0.0/0\nEndpoint = ...:51820"}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      setSecret(s.key, { value: v });
+                      if (type.exit && !dnsTouched) set("DNS", dnsFromConfig(v));
+                    }}
+                  />
+                ) : (
+                  <SecretValue value={secretOf(s).value} onChange={(value) => setSecret(s.key, { value })} />
+                )}
               </>
             ) : null}
           </fieldset>
         );
       })}
+      {type.exit ? (
+        <Field
+          label="DNS" value={settings.DNS ?? ""} onChange={(e) => { setDnsTouched(true); set("DNS", e.target.value); }}
+          {...plain} placeholder="1.1.1.1" hint="IPv4 resolver to use through this exit (default 1.1.1.1 and 1.0.0.1)."
+        />
+      ) : null}
       {node ? <p>Saving restarts the service if it is running.</p> : (
         <>
-          <Select label="Reaches its hosts through" value={via} onChange={setVia} options={exits.map(serviceOption)} />
+          <Select label={type.exit ? "Reaches its endpoint through" : "Reaches its hosts through"} value={via} onChange={setVia} options={exits.map(serviceOption)} />
           <fieldset>
-            <legend className="cy-mark">Networks that can use it</legend>
-            {networks.map((n) => (
-              <Checkbox key={n.id} label={n.name} checked={used.includes(n.id)} onChange={(on) => setUsed((old) => (on ? [...old, n.id] : old.filter((id) => id !== n.id)))} />
-            ))}
+            <legend className="cy-mark">{type.exit ? "Networks using it as default" : "Networks that can use it"}</legend>
+            {networks.map((n) => {
+              const was = type.exit ? routeOf(graph, n.id, "default") : "";
+              return (
+                <Checkbox
+                  key={n.id} label={was ? `${n.name} (replaces default: ${was})` : n.name}
+                  checked={used.includes(n.id)}
+                  onChange={(on) => {
+                    setSure(false);
+                    setUsed((old) => (on ? [...old, n.id] : old.filter((id) => id !== n.id)));
+                  }}
+                />
+              );
+            })}
             {networks.length ? null : <p>This tenant has no networks yet.</p>}
           </fieldset>
-          <p>{boxes.length ? <>{boxes.length === 1 ? "Box" : "Boxes"} <code>{boxes.join(", ")}</code> can reach it at <code>http://{host}</code>.</> : "No box can reach it yet."}</p>
+          {type.exit ? (
+            <p>
+              {chosen.length === 0 ? "No network uses it as default yet."
+                : boxes.length ? <>{boxes.length === 1 ? "Box" : "Boxes"} <code>{boxes.join(", ")}</code> will use it as their default exit.</>
+                : <>{chosen.length === 1 ? "Network" : "Networks"} <code>{chosen.map((n) => n.name).join(", ")}</code> will use it as default.</>}
+            </p>
+          ) : (
+            <p>{boxes.length ? <>{boxes.length === 1 ? "Box" : "Boxes"} <code>{boxes.join(", ")}</code> can reach it at <code>http://{host}</code>.</> : "No box can reach it yet."}</p>
+          )}
           <Effects of={does} />
+          {risky ? <Checkbox label="Change where all other traffic goes" checked={sure} onChange={setSure} /> : null}
         </>
       )}
     </Dialog>
@@ -650,6 +725,7 @@ function RemoveService({ graph, node, remove, ...dialog }) {
   const routes = graph.edges.filter((e) => e.kind === "route");
   const clients = routes.filter((e) => e.to === node.id);
   const own = routes.filter((e) => e.from === node.id);
+  const hasNetworkRoutes = routes.some((e) => e.from.startsWith("network:"));
   const send = async () => {
     await post(`/services/${node.id.split(":")[1]}/remove`);
     return `Removed ${node.name}.`;
@@ -657,7 +733,7 @@ function RemoveService({ graph, node, remove, ...dialog }) {
   return (
     <Dialog {...dialog} send={send} title="Remove service" code={`Service ${node.name}`} button="Remove" danger disabled={clients.length > 0}>
       {clients.length ? <p>Remove routes to this service first (from <code>{clients.map((e) => name(e.from)).join(", ")}</code>).</p> : <p>This stops the service and deletes its settings. Its secrets are kept.</p>}
-      {clients.length ? null : <Effects of={effects(graph, own.flatMap((e) => e.names.map(() => ({ from: e.from, was: name(e.to), to: "" }))))} />}
+      {clients.length ? null : <Effects of={effects(graph, own.flatMap((e) => e.names.map(() => ({ from: e.from, was: name(e.to), to: "" }))), { exitChanged: node.route === "default" && hasNetworkRoutes })} />}
     </Dialog>
   );
 }
@@ -784,10 +860,22 @@ function RemoveBox({ graph, node, remove, ...dialog }) {
   );
 }
 
+function isMultilineSecret(graph, secret) {
+  if (!secret?.services?.length || !graph.types?.length) return false;
+  const ref = `secret:${ownName(secret.name)}`;
+  return secret.services.some((full) => {
+    const node = graph.nodes.find((n) => n.id === `service:${full}`);
+    const typeName = node?.settings?.find((s) => s.key === "Type")?.value;
+    const type = graph.types.find((t) => t.name === typeName);
+    return type?.settings.some((s) => s.multiline && node.settings.some((kv) => kv.key === s.key && kv.value === ref));
+  });
+}
+
 // SecretDialog adds a secret, or replaces the value of secret.
 function SecretDialog({ graph, secret, ...dialog }) {
   const [name, setName] = useState(secret ? ownName(secret.name) : "");
   const [value, setValue] = useState("");
+  const [multiline, setMultiline] = useState(() => isMultilineSecret(graph, secret));
   const services = secret?.services ?? [];
   const send = async () => {
     if (secret) await post(`/secrets/${secret.name}`, { value });
@@ -797,7 +885,12 @@ function SecretDialog({ graph, secret, ...dialog }) {
   return (
     <Dialog {...dialog} send={send} title={secret ? "Replace secret" : "New secret"} code={secret ? `Secret ${name}` : `Tenant ${graph.tenant}`} disabled={!name || !value}>
       {secret ? null : <Field label="Name" value={name} onChange={(e) => setName(e.target.value)} data-autofocus="" {...plain} code="Required" placeholder="api-key" />}
-      <SecretValue value={value} onChange={setValue} data-autofocus={secret ? "" : undefined} />
+      {multiline ? (
+        <Field label="Value" multiline rows={8} value={value} onChange={(e) => setValue(e.target.value)} {...plain} data-autofocus={secret ? "" : undefined} hint="Can have several lines. Not shown again." />
+      ) : (
+        <SecretValue value={value} onChange={setValue} onMultiline={(pasted) => { setMultiline(true); setValue(pasted); }} data-autofocus={secret ? "" : undefined} />
+      )}
+      <Checkbox label="Multi-line value" checked={multiline} onChange={setMultiline} />
       {services.length ? <p>This restarts <code>{services.map(ownName).join(", ")}</code>, if running.</p> : null}
     </Dialog>
   );

@@ -278,6 +278,8 @@ func (o *Objects) updateService(before []*conf.Config, after *conf.Config, name 
 	}
 	tenant := conf.TenantOf(name)
 	attached := func(c *conf.Config) bool { return slices.Contains(c.Attached(c.RoutesIn(tenant)), name) }
+	// A oneshot can take long to start, and Apply holds mu. systemd retries it.
+	wait := !is.Process.Oneshot()
 	var moved, changed, readdressed, unattached bool
 	for _, c := range before {
 		was := c.Services[name]
@@ -296,7 +298,7 @@ func (o *Objects) updateService(before []*conf.Config, after *conf.Config, name 
 			if o.Systemctl("is-active", "--quiet", u) != nil {
 				continue
 			}
-			if err := o.Systemctl("restart", u); err != nil {
+			if err := o.Systemctl.Do("restart", wait, u); err != nil {
 				return err
 			}
 		}
@@ -309,7 +311,7 @@ func (o *Objects) updateService(before []*conf.Config, after *conf.Config, name 
 	case readdressed && o.Run.Started(conf.KindAttach, name):
 		return o.Systemctl("restart", attach)
 	case attached(after) && (changed || unattached || readdressed && len(before) > 1): // a failed restart leaves it stopped
-		return o.Systemctl("start", attach)
+		return o.Systemctl.Do("start", wait, attach)
 	}
 	return nil
 }
