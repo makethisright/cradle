@@ -5,41 +5,130 @@ export const NODE = { width: 220, height: 108 };
 
 export const edgeID = (edge) => `${edge.from} > ${edge.to}`;
 
-// place returns deterministic node positions and routed intermediate waypoints
-// for forward edges that span multiple ranks.
+const NODESEP = 28;
+const CORRIDOR = NODE.height / 2; // half-height of the clear band around a multi-rank edge
+
+// bezierY approximates the y of a horizontal-tangent Bezier edge at x.
+function bezierY(x0, y0, x1, y1, x) {
+  const t = Math.max(0, Math.min(1, (x - x0) / (x1 - x0)));
+  return y0 + (y1 - y0) * (3 * t * t - 2 * t * t * t);
+}
+
+// place returns deterministic node positions keyed by node id. Nodes in columns
+// crossed by a direct multi-rank edge gravitate away from its corridor so the
+// direct endpoints stay centered and the edge does not pass through other nodes.
 export function place({ nodes, edges }) {
   const g = new Graph();
-  g.setGraph({ rankdir: "LR", nodesep: 28, edgesep: 28, ranksep: 150 });
+  g.setGraph({ rankdir: "LR", nodesep: NODESEP, edgesep: NODESEP, ranksep: 150 });
   g.setDefaultEdgeLabel(() => ({}));
   for (const node of nodes) g.setNode(node.id, { ...NODE });
   for (const edge of edges) g.setEdge(edge.from, edge.to);
   layout(g);
-  return {
-    nodes: new Map(nodes.map(({ id }) => {
-      const { x, y } = g.node(id);
-      return [id, { x: x - NODE.width / 2, y: y - NODE.height / 2 }];
-    })),
-    edges: new Map(edges.flatMap((edge) => {
-      const { points } = g.edge(edge.from, edge.to);
-      return points.length > 3 && points[0].x < points[points.length - 1].x
-        ? [[edgeID(edge), points.slice(1, -1)]]
-        : [];
-    })),
-  };
-}
 
-// routedPath builds a smooth left-to-right SVG path through intermediate
-// waypoints and returns [path, labelX, labelY].
-export function routedPath(sourceX, sourceY, targetX, targetY, waypoints) {
-  const pts = [{ x: sourceX, y: sourceY }, ...waypoints, { x: targetX, y: targetY }];
-  let path = `M ${pts[0].x} ${pts[0].y}`;
-  for (let i = 1; i < pts.length; i++) {
-    const a = pts[i - 1], b = pts[i];
-    const cx = (a.x + b.x) / 2;
-    path += ` C ${cx} ${a.y}, ${cx} ${b.y}, ${b.x} ${b.y}`;
+  const pos = new Map(nodes.map(({ id }) => {
+    const { x, y } = g.node(id);
+    return [id, { x: x - NODE.width / 2, y: y - NODE.height / 2 }];
+  }));
+
+  const cols = new Map();
+  for (const { id } of nodes) {
+    const { x } = pos.get(id);
+    if (!cols.has(x)) cols.set(x, []);
+    cols.get(x).push(id);
   }
-  const mid = waypoints[Math.floor(waypoints.length / 2)];
-  return [path, mid.x, mid.y];
+  for (const colX of [...cols.keys()].sort((a, b) => a - b)) {
+    const raw = [];
+    for (const edge of edges) {
+      const a = pos.get(edge.from), b = pos.get(edge.to);
+      if (!a || !b || a.x >= colX || b.x <= colX) continue;
+      const x0 = a.x + NODE.width, y0 = a.y + NODE.height / 2;
+      const x1 = b.x, y1 = b.y + NODE.height / 2;
+      const yl = bezierY(x0, y0, x1, y1, colX);
+      const yr = bezierY(x0, y0, x1, y1, colX + NODE.width);
+      raw.push({ lo: Math.min(yl, yr) - CORRIDOR, hi: Math.max(yl, yr) + CORRIDOR });
+    }
+    if (raw.length === 0) continue;
+
+    raw.sort((a, b) => a.lo - b.lo);
+    const corridors = [raw[0]];
+    for (let i = 1; i < raw.length; i++) {
+      const prev = corridors[corridors.length - 1];
+      if (raw[i].lo - prev.hi < NODE.height) prev.hi = Math.max(prev.hi, raw[i].hi);
+      else corridors.push(raw[i]);
+    }
+
+    const colIds = cols.get(colX).sort((a, b) => pos.get(a).y - pos.get(b).y);
+    const overlaps = colIds.some((id) => {
+      const { y } = pos.get(id);
+      return corridors.some((c) => y < c.hi && y + NODE.height > c.lo);
+    });
+    if (!overlaps) continue;
+
+    if (corridors.length === 1) {
+      const { lo, hi } = corridors[0];
+      const mid = (lo + hi) / 2;
+      const strictAbove = colIds.filter((id) => pos.get(id).y + NODE.height / 2 < lo).length;
+      const strictBelow = colIds.filter((id) => pos.get(id).y + NODE.height / 2 > hi).length;
+      const target = colIds.length === 1
+        ? (pos.get(colIds[0]).y + NODE.height / 2 < mid ? 1 : 0)
+        : Math.floor(colIds.length / 2);
+      const split = Math.max(strictAbove, Math.min(colIds.length - strictBelow, target));
+      const above = colIds.slice(0, split);
+      const below = colIds.slice(split);
+      for (let i = above.length - 1; i >= 0; i--) {
+        pos.get(above[i]).y = lo - NODE.height - (above.length - 1 - i) * (NODE.height + NODESEP);
+      }
+      for (let i = 0; i < below.length; i++) {
+        pos.get(below[i]).y = hi + i * (NODE.height + NODESEP);
+      }
+      continue;
+    }
+
+    const slots = [{ lo: -Infinity, hi: corridors[0].lo, ids: [] }];
+    for (let i = 0; i < corridors.length - 1; i++) {
+      slots.push({ lo: corridors[i].hi, hi: corridors[i + 1].lo, ids: [] });
+    }
+    slots.push({ lo: corridors[corridors.length - 1].hi, hi: Infinity, ids: [] });
+    for (const id of colIds) {
+      const cy = pos.get(id).y + NODE.height / 2;
+      let best = 0, bestDist = Infinity;
+      for (let i = 0; i < slots.length; i++) {
+        const s = slots[i];
+        const cap = Number.isFinite(s.hi - s.lo)
+          ? Math.floor((s.hi - s.lo + NODESEP) / (NODE.height + NODESEP))
+          : Infinity;
+        if (s.ids.length >= cap) continue;
+        const dist = cy < s.lo ? s.lo - cy : cy > s.hi ? cy - s.hi : 0;
+        if (dist < bestDist) { bestDist = dist; best = i; }
+      }
+      slots[best].ids.push(id);
+    }
+    for (const { lo, hi, ids } of slots) {
+      if (ids.length === 0) continue;
+      if (!Number.isFinite(lo)) {
+        for (let i = ids.length - 1; i >= 0; i--) {
+          pos.get(ids[i]).y = hi - NODE.height - (ids.length - 1 - i) * (NODE.height + NODESEP);
+        }
+      } else if (!Number.isFinite(hi)) {
+        for (let i = 0; i < ids.length; i++) {
+          pos.get(ids[i]).y = lo + i * (NODE.height + NODESEP);
+        }
+      } else {
+        const total = ids.length * NODE.height + (ids.length - 1) * NODESEP;
+        const start = lo + (hi - lo - total) / 2;
+        for (let i = 0; i < ids.length; i++) {
+          pos.get(ids[i]).y = start + i * (NODE.height + NODESEP);
+        }
+      }
+    }
+  }
+
+  let minY = Infinity;
+  for (const p of pos.values()) if (p.y < minY) minY = p.y;
+  if (Number.isFinite(minY) && minY !== 0) {
+    for (const p of pos.values()) p.y -= minY;
+  }
+  return pos;
 }
 
 // connected returns the ids of a node or edge and all upstream and downstream
