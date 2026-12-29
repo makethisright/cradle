@@ -49,15 +49,41 @@ func OfService(s *conf.Service) []string {
 // process runs what s's type says. The drop-in ties it to s's netns.
 func process(s *conf.Service, cradle string) string {
 	u := header("cradle service " + s.Name)
-	args := append([]string{filepath.Join(filepath.Dir(cradle), s.Process.Program)}, s.Process.Args...)
-	for i, a := range args {
-		args[i] = execWord(a)
+	bin := filepath.Join(filepath.Dir(cradle), s.Process.Program)
+	execLine := func(extra []string) string {
+		args := append([]string{bin}, extra...)
+		for i, a := range args {
+			args[i] = execWord(a)
+		}
+		return strings.Join(args, " ")
 	}
 	flags := slices.Sorted(maps.Keys(s.Process.Files))
+	var credArgs []string
 	for _, flag := range flags {
-		args = append(args, execWord(flag), "%d/"+credential(flag))
+		if strings.HasPrefix(flag, "-") {
+			credArgs = append(credArgs, execWord(flag), "%d/"+credential(flag))
+		} else {
+			credArgs = append(credArgs, "%d/"+credential(flag))
+		}
 	}
-	confined(u, "exec", strings.Join(args, " "), "CAP_NET_BIND_SERVICE", "AF_INET AF_INET6 AF_UNIX")
+	start := execLine(s.Process.Args)
+	if len(credArgs) > 0 {
+		start += " " + strings.Join(credArgs, " ")
+	}
+	capability, families := "CAP_NET_BIND_SERVICE", "AF_INET AF_INET6 AF_UNIX"
+	if s.Process.NetAdmin {
+		capability, families = "CAP_NET_ADMIN", "AF_INET AF_INET6 AF_UNIX AF_NETLINK"
+	}
+	if len(s.Process.Stop) > 0 {
+		u.section("Service")
+		u.set("Type", "oneshot")
+		u.set("RemainAfterExit", "yes")
+		u.set("ExecStart", start)
+		u.set("ExecStop", execLine(s.Process.Stop))
+		sandboxed(u, capability, families)
+	} else {
+		confined(u, "exec", start, capability, families)
+	}
 	for _, flag := range flags {
 		u.set("LoadCredential", credential(flag)+":"+strings.ReplaceAll(s.Process.Files[flag], "%", "%%"))
 	}
@@ -156,6 +182,10 @@ func confined(u *unit, typ, exec, capability, families string) {
 	u.set("ExecStart", exec)
 	u.set("Restart", "on-failure")
 	u.set("RestartSec", "1")
+	sandboxed(u, capability, families)
+}
+
+func sandboxed(u *unit, capability, families string) {
 	u.set("DynamicUser", "yes")
 	u.set("AmbientCapabilities", capability)
 	u.set("CapabilityBoundingSet", capability)

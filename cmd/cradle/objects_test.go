@@ -74,6 +74,9 @@ func TestObjectCommands(t *testing.T) {
 		{args: "service new api --type inject --upstream https://a.com/v1 --scheme Bearer --value-file /etc/../etc/key", want: []string{
 			`POST /v1/objects/service/api.acme [{"key":"Type","value":"inject"},{"key":"Upstream","value":"https://a.com/v1"},{"key":"ValueFile","value":"/etc/key"},{"key":"Scheme","value":"Bearer"}]`,
 		}},
+		{args: "service new wg --type wireguard --config-file secret:wg --dns 10.64.0.1", want: []string{
+			`POST /v1/objects/service/wg.acme [{"key":"Type","value":"wireguard"},{"key":"ConfigFile","value":"secret:wg"},{"key":"DNS","value":"10.64.0.1"}]`,
+		}},
 		{args: "service set api --value-file secret:key", want: []string{`PATCH /v1/objects/service/api.acme {"ValueFile":["secret:key"]}`}},
 		{args: "secret set key testdata/none", err: "no such file"},
 		{args: "secret rm key", want: []string{"DELETE /v1/secrets/key.acme"}},

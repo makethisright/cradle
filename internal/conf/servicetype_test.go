@@ -36,6 +36,7 @@ func TestServiceType(t *testing.T) {
 		{"unknown type", "Type=nope,Text=hi", "want one of: echo"},
 		{"with a unit", "Type=echo,Text=hi,Unit=x.service", "has no Unit= or Exit="},
 		{"with an exit", "Type=echo,Text=hi,Exit=wg0", "has no Unit= or Exit="},
+		{"with dns on non-exit", "Type=echo,Text=hi,DNS=1.1.1.1", "DNS= only applies to an exit"},
 		{"direct", "Type=echo,Text=hi,Kind=direct", "a direct service has no"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -108,5 +109,33 @@ func TestUnreachable(t *testing.T) {
 		if got := s.Unreachable(); !slices.Equal(got, c.want) {
 			t.Errorf("%s with %v: got %v, want %v", c.host, c.routes, got, c.want)
 		}
+	}
+}
+
+func TestExitServiceType(t *testing.T) {
+	tun := ServiceType{
+		Name:     "tun",
+		Exit:     "wg0",
+		Settings: []TypeSetting{{Key: "ConfigFile", Required: true, File: true}},
+		Process: func(s map[string]string) (Process, error) {
+			return Process{Program: "cradle-wg", Args: []string{"up", "wg0"}, Stop: []string{"down", "wg0"}, Files: map[string]string{"config": s["ConfigFile"]}, NetAdmin: true}, nil
+		},
+	}
+	o := Object{Kind: KindService, Name: "vpn", Settings: []Setting{{"Type", "tun"}, {"ConfigFile", "secret:vpn"}, {"DNS", "10.64.0.1"}}}
+	if got := o.RouteName(tun); got != DefaultRoute {
+		t.Errorf("Object.RouteName = %q, want %q", got, DefaultRoute)
+	}
+	c, probs := Build([]Object{o}, tun)
+	if len(probs) > 0 {
+		t.Fatal(probs)
+	}
+	s := c.Services["vpn"]
+	if !s.IsExit() || s.Exit != "wg0" || s.DNS != "10.64.0.1" || s.RouteName() != DefaultRoute {
+		t.Errorf("service = %+v", s)
+	}
+	// Explicit Exit= is still rejected even when the type declares Exit.
+	o.Settings = append(o.Settings, Setting{"Exit", "wg0"})
+	if _, probs := Build([]Object{o}, tun); len(probs) != 1 || !strings.Contains(probs[0].Error(), "has no Unit= or Exit=") {
+		t.Errorf("explicit Exit= got %v", probs)
 	}
 }

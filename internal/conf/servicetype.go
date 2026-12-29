@@ -11,7 +11,8 @@ import (
 // the type's settings instead of Unit=, and runs in a unit that cradle writes.
 type ServiceType struct {
 	Name     string        `json:"name"`
-	About    string        `json:"about"` // completes "<name> is ..."
+	About    string        `json:"about"`          // completes "<name> is ..."
+	Exit     string        `json:"exit,omitempty"` // exit interface created by the process, if this type is an exit
 	Settings []TypeSetting `json:"settings"`
 	// Process is what a service runs. It gets the settings that the service
 	// has, by key, and fails if they can't work.
@@ -20,22 +21,31 @@ type ServiceType struct {
 
 // TypeSetting is a key that services of a type have, once at most.
 type TypeSetting struct {
-	Key      string `json:"key"`
-	Usage    string `json:"usage"`
-	Required bool   `json:"required,omitempty"`
-	File     bool   `json:"file,omitempty"` // an absolute path on the host, or secret:<name>
+	Key       string             `json:"key"`
+	Usage     string             `json:"usage"`
+	Required  bool               `json:"required,omitempty"`
+	File      bool               `json:"file,omitempty"`      // an absolute path on the host, or secret:<name>
+	Multiline bool               `json:"multiline,omitempty"` // file content can have several lines
+	CheckFile func([]byte) error `json:"-"`                   // checks file content when submitted inline
 }
 
-// Process is a program that accepts connections in a service's netns. It runs
-// without privileges, and can't write to the host.
+// Process is a program that runs in a service's netns. It runs without
+// privileges, and can't write to the host.
 type Process struct {
 	Program string // a binary that is installed next to cradle
 	Args    []string
+	// Stop, if non-empty, makes the unit Type=oneshot with RemainAfterExit=yes
+	// and ExecStop=<Program> <Stop...>.
+	Stop []string
 	// Files are paths of files on the host, which can be for root only, by the
-	// flag of Program that gets the path of a copy. The copy is made when the
+	// flag of Program that gets the path of a copy (or a credential name without
+	// a leading '-' for a positional argument). The copy is made when the
 	// process starts.
 	Files map[string]string
 	Hosts []string // hosts it connects to: DNS names or IP addresses
+	// NetAdmin grants CAP_NET_ADMIN and AF_NETLINK instead of
+	// CAP_NET_BIND_SERVICE.
+	NetAdmin bool
 }
 
 // Unreachable returns hosts that s's process connects to with no matching
@@ -104,8 +114,9 @@ func needsType(types []ServiceType, f *fields) {
 	}
 }
 
-// parseType reads the settings of a service of tenant with Type=name.
-func parseType(name, tenant string, types []ServiceType, f *fields) *Process {
+// parseType reads the settings of a service of tenant with Type=name, returning
+// its process and the exit interface declared by the type, if any.
+func parseType(name, tenant string, types []ServiceType, f *fields) (*Process, string) {
 	i := slices.IndexFunc(types, func(t ServiceType) bool { return t.Name == name })
 	if i < 0 {
 		var known []string
@@ -113,7 +124,7 @@ func parseType(name, tenant string, types []ServiceType, f *fields) *Process {
 			known = append(known, t.Name)
 		}
 		f.fail(bad("Type", name, "unknown type, want one of: "+strings.Join(known, ", ")))
-		return nil
+		return nil, ""
 	}
 	settings := map[string]string{}
 	for _, s := range types[i].Settings {
@@ -129,7 +140,7 @@ func parseType(name, tenant string, types []ServiceType, f *fields) *Process {
 		}
 	}
 	if f.err != nil {
-		return nil
+		return nil, ""
 	}
 	p, err := types[i].Process(settings)
 	f.fail(err)
@@ -138,5 +149,5 @@ func parseType(name, tenant string, types []ServiceType, f *fields) *Process {
 			p.Files[flag] = filepath.Join(SecretsDir, tenant, secret)
 		}
 	}
-	return &p
+	return &p, types[i].Exit
 }

@@ -119,10 +119,22 @@ func (o Object) IsDirect() bool {
 	return NameOf(o.Name) == DirectService || slices.Contains(o.Get("Kind"), "direct")
 }
 
+// RouteName is what a route to service s is for unless it says: "default" for
+// an exit, and <name>.cyac.internal for any other service.
+func (s *Service) RouteName() string {
+	if s.IsExit() {
+		return DefaultRoute
+	}
+	return NameOf(s.Name) + "." + Domain
+}
+
 // RouteName is what a route to service o is for unless it says: "default" for
 // an exit, and <name>.cyac.internal for any other service.
-func (o Object) RouteName() string {
+func (o Object) RouteName(types ...ServiceType) string {
 	if o.IsDirect() || len(o.Get("Exit")) > 0 {
+		return DefaultRoute
+	}
+	if names := o.Get("Type"); len(names) == 1 && slices.ContainsFunc(types, func(t ServiceType) bool { return t.Name == names[0] && t.Exit != "" }) {
 		return DefaultRoute
 	}
 	return NameOf(o.Name) + "." + Domain
@@ -228,8 +240,9 @@ func (c *Config) parseService(name string, ref func(string) string, f *fields, t
 		Routes: parseRoutes(f, ref),
 		Direct: kind == "direct" || NameOf(name) == DirectService,
 	}
+	var typeExit string
 	if s.Type != "" {
-		s.Process = parseType(s.Type, TenantOf(name), types, f)
+		s.Process, typeExit = parseType(s.Type, TenantOf(name), types, f)
 	} else {
 		needsType(types, f)
 	}
@@ -257,6 +270,11 @@ func (c *Config) parseService(name string, ref func(string) string, f *fields, t
 		return fmt.Errorf("a service with Type= has no Unit= or Exit=")
 	case !s.Direct && s.Type == "" && len(s.Units) == 0:
 		return fmt.Errorf("needs Type= or Unit=")
+	}
+	if typeExit != "" {
+		s.Exit = typeExit
+	}
+	switch {
 	case !s.Direct && s.Uplink != "":
 		return bad("Uplink", s.Uplink, "only applies to Kind=direct")
 	case !s.IsExit() && s.DNS != "":

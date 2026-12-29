@@ -109,3 +109,51 @@ func TestSync(t *testing.T) {
 		t.Errorf("dir contains %v, want %v", left, want)
 	}
 }
+
+func TestGenerateOneshotExit(t *testing.T) {
+	wg := conf.ServiceType{
+		Name:     "wireguard",
+		Exit:     "wg0",
+		Settings: []conf.TypeSetting{{Key: "ConfigFile", Required: true, File: true}},
+		Process: func(s map[string]string) (conf.Process, error) {
+			return conf.Process{
+				Program:  "cradle-wg",
+				Args:     []string{"up", "wg0"},
+				Stop:     []string{"down", "wg0"},
+				Files:    map[string]string{"config": s["ConfigFile"]},
+				NetAdmin: true,
+			}, nil
+		},
+	}
+	c, probs := conf.Build([]conf.Object{
+		{Kind: conf.KindService, Name: "mullvad", Settings: []conf.Setting{
+			{Key: "Type", Value: "wireguard"},
+			{Key: "ConfigFile", Value: "secret:mullvad"},
+			{Key: "Route", Value: "default service:direct"},
+		}},
+	}, wg)
+	if len(probs) > 0 {
+		t.Fatal(probs)
+	}
+	o := Generate(c, probs, "/bin/cradle")
+	got := o.Files["cradle-service@mullvad.service"]
+	for _, want := range []string{
+		"Type=oneshot\n",
+		"RemainAfterExit=yes\n",
+		"ExecStart=/bin/cradle-wg up wg0 %d/config\n",
+		"ExecStop=/bin/cradle-wg down wg0\n",
+		"AmbientCapabilities=CAP_NET_ADMIN\n",
+		"CapabilityBoundingSet=CAP_NET_ADMIN\n",
+		"RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK\n",
+		"LoadCredential=config:" + conf.SecretsDir + "/default/mullvad\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+	for _, bad := range []string{"Restart=", "StartLimitIntervalSec="} {
+		if strings.Contains(got, bad) {
+			t.Errorf("unexpected %q in oneshot unit:\n%s", bad, got)
+		}
+	}
+}

@@ -21,6 +21,7 @@ import (
 	"github.com/makethisright/cradle/internal/credential"
 	"github.com/makethisright/cradle/internal/run"
 	"github.com/makethisright/cradle/internal/secret"
+	"github.com/makethisright/cradle/internal/servicetype/wireguard"
 	"github.com/makethisright/cradle/internal/state"
 )
 
@@ -47,7 +48,7 @@ func testPanel(t *testing.T, who admins) (*objects.Objects, *boxes.Boxes, http.H
 			return conf.Process{Program: "echo", Hosts: []string{"up.com"}}, nil
 		},
 	}
-	st, err := state.Open(filepath.Join(dir, "state.db"), echo)
+	st, err := state.Open(filepath.Join(dir, "state.db"), echo, wireguard.Type)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +116,7 @@ func testPanel(t *testing.T, who admins) (*objects.Objects, *boxes.Boxes, http.H
 	}
 	bx.Report("web", api.State{Phase: api.Stopping, Op: api.OpCleanup, Error: "<b>boom</b>"})
 	mux := http.NewServeMux()
-	New(objs, &firewall.Firewall{Objects: objs}, objs, bx, who, secrets, creds, echo).Routes(nil, mux)
+	New(objs, &firewall.Firewall{Objects: objs}, objs, bx, who, secrets, creds, echo, wireguard.Type).Routes(nil, mux)
 	return objs, bx, mux
 }
 
@@ -144,8 +145,11 @@ func TestGraph(t *testing.T) {
 			{ID: "network:dev.acme", Kind: "network", Name: "dev", Detail: "sealed", Actions: []string{"route"}},
 			{ID: "service:direct.acme", Kind: "service", Name: "direct", Detail: "internet", Route: "default", Direct: true},
 		},
-		Edges:   []*Edge{{From: "box:other.acme", To: "network:dev.acme", Kind: edgeMember}},
-		Types:   []conf.ServiceType{{Name: "echo", Settings: []conf.TypeSetting{{Key: "Key", File: true}, {Key: "Word"}}}},
+		Edges: []*Edge{{From: "box:other.acme", To: "network:dev.acme", Kind: edgeMember}},
+		Types: []conf.ServiceType{
+			{Name: "echo", Settings: []conf.TypeSetting{{Key: "Key", File: true}, {Key: "Word"}}},
+			{Name: "wireguard", About: wireguard.Type.About, Exit: "wg0", Settings: []conf.TypeSetting{{Key: "ConfigFile", Usage: wireguard.Type.Settings[0].Usage, Required: true, File: true, Multiline: true}}},
+		},
 		Secrets: []api.Secret{}, Credentials: []api.Credential{},
 	}
 	if !reflect.DeepEqual(got, want) {

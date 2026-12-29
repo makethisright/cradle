@@ -84,10 +84,11 @@ The panel changes the same [ports](proxy-and-auth.md) as `cradle expose` and `cr
 
 ### Services
 
-**New service** (**New**, then **Service**) takes the settings for a [prefab](networking-and-services.md#inject), a new or existing tenant secret, the exit for reaching its upstream, and the networks that can use it. The daemon saves the secret, service, and routes together so the service works right away.
+**New service** (**New**, then **Service**) takes the settings for a [prefab](networking-and-services.md#inject) (`inject` or `wireguard`), a new or existing tenant secret, the exit for reaching its upstream or peer, and the networks that use it. The daemon saves the secret, service, and routes together so the service works right away.
 
-- If the daemon rejects the service, it saves nothing and deletes the new secret.
-- For file settings, the panel only accepts a secret, not a host path. Services using a host path, `Unit=`, or `Exit=` are read-only.
+- For `wireguard`, paste a `wg-quick` configuration into the secret value. If the config has an IPv4 `DNS=` line, the panel pre-fills the exit's `DNS` field. Replacing an existing `default` route on a network requires confirmation.
+- If the daemon rejects the service (or the `wg-quick` configuration), it saves nothing and deletes the new secret.
+- For file settings, the panel only accepts a secret, not a host path. Services using a host path, `Unit=`, or manual `Exit=` are read-only.
 - A service can be removed once no route leads to it. Its secrets stay.
 
 ### Secrets
@@ -95,7 +96,7 @@ The panel changes the same [ports](proxy-and-auth.md) as `cradle expose` and `cr
 The panel manages the same [secrets](networking-and-services.md#secrets) as `cradle secret`.
 
 - The page shows when a secret was set and which services use it, but never its value.
-- The panel accepts single-line values. For multi-line values, use `cradle secret set`.
+- Secrets can be single-line (masked) or multi-line (such as a `wg-quick` configuration).
 - Replacing a secret restarts the running services that use it.
 - Whoever has the `admin` grant can send any secret of the tenant to an upstream of their own. If they shouldn't have a secret, put it into another tenant.
 

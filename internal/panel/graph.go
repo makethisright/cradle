@@ -141,7 +141,7 @@ func (p *Plugin) graph(tenant string) (*Graph, error) {
 			n.Actions = []string{actionRoute}
 			describeNetwork(n, st.Config.Networks[o.Name])
 		case conf.KindService:
-			n.Route, n.Direct = o.RouteName(), o.IsDirect()
+			n.Route, n.Direct = o.RouteName(p.types...), o.IsDirect()
 			if !n.Direct {
 				n.Actions = []string{actionRoute}
 			}
@@ -272,10 +272,10 @@ func (g *Graph) describeService(n *Node, s *conf.Service, units []core.Unit, att
 	switch {
 	case s.Direct:
 		n.Detail = "internet"
-	case s.Exit != "":
-		n.Detail = "exit " + s.Exit
 	case s.Type != "":
 		n.Detail = s.Type
+	case s.Exit != "":
+		n.Detail = "exit " + s.Exit
 	default:
 		n.Detail = strings.Join(s.Units, " ")
 	}
