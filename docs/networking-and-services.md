@@ -208,7 +208,7 @@ The [admin panel](admin-panel.md#services) does all of this in one form, includi
 - Hooks (`PreUp=`, etc.), `Table=`, and `SaveConfig=` are rejected.
 - The encrypted packets follow the service's own routes. A public endpoint needs `Route=default service:direct`.
 - Two interfaces must not use the same key.
-- `cradle` refuses a secret without a private key and a peer, or with a malformed key. It doesn't check a host file.
+- `cradle` refuses a secret without an IPv4 `Address=`, a `PrivateKey=`, and a `[Peer]` with a `PublicKey=`, or with a malformed key or unsupported `wg-quick` setting. It doesn't check a host file.
 - If the tunnel can't start, for example because the endpoint's name doesn't resolve, systemd tries again every few seconds. Changes don't wait for it: the panel and `systemctl status cradle-service@mullvad` tell whether it runs.
 
 If you prefer to manage your own systemd unit instead of `Type=wireguard`:

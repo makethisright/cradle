@@ -234,6 +234,7 @@ package conf
 type ServiceType struct {
 	Name     string
 	About    string
+	Exit     string        // exit interface created by the process, if this type is an exit
 	Settings []TypeSetting // the keys that its services have
 	Process  func(settings map[string]string) (Process, error)
 }

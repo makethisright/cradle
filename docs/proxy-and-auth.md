@@ -54,7 +54,7 @@ cradle unexpose web                     # remove all ports
 ### Timeouts, Security Headers, and Error Pages
 
 - Server limits: `ReadHeaderTimeout` **10s**, `ReadTimeout` **30s**, `WriteTimeout` **30s**, `IdleTimeout` **2m**, `MaxHeaderBytes` **64 KiB**.
-- Backend dial limits: **5s** vsock connect plus **10s** guest TCP dial; **30s** for the daemon's answer. `ResponseHeaderTimeout` is unset (unlimited for long polls).
+- Backend dial limits: **5s** vsock connect plus **10s** `/dial` upgrade (**5s** guest TCP dial inside the box); **30s** for the daemon's answer. `ResponseHeaderTimeout` is unset (unlimited for long polls).
 - Requests that a grant lets through clear read and write deadlines to support uploads, streams, and WebSockets. Public hosts remain subject to the **30s** read and write timeouts.
 - Unavailable boxes return **502 Bad Gateway** with an HTML page (auto-retrying every **10s** on `GET`) for browsers and plain text for scripts. Pages are self-contained, with inlined styles and fonts and no scripts, except for the admin panel, which has a stylesheet and a script on the same host (`internal/pages/web` and `internal/panel/web`, see [Nix and NixOS](installation.md#nix-and-nixos)).
 - The proxy strips `X-Cradle-*`, `X-Exedev-Authorization`, its own cookies, and every `Authorization` header with a token that starts with `cradle_`, also a wrong or expired one.
