@@ -49,5 +49,6 @@ func process(s map[string]string) (conf.Process, error) {
 		Args:    args,
 		Files:   map[string]string{"-value-file": s["ValueFile"]},
 		Hosts:   []string{u.Hostname()},
+		OwnDNS:  true,
 	}, nil
 }

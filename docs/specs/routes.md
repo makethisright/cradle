@@ -94,7 +94,7 @@ A service that accepts connections ends the box's connection and opens a new one
 
 ### The unit
 
-The daemon writes a drop-in for each `Unit=` that contains only what connects it to the network. For `mullvad`, whose next hop is `direct` in the default tenant:
+The daemon writes a drop-in for each `Unit=`, and for the unit of a `Type=`, that contains only what connects it to the network. For `mullvad`, whose next hop is `direct` in the default tenant:
 
 ```ini
 [Unit]
@@ -111,6 +111,8 @@ InaccessiblePaths=-/run/nscd -/run/systemd/resolve/io.systemd.Resolve
 A network namespace doesn't isolate Unix sockets that have a path. Without the last line, glibc can send lookups to the host's `nscd` or `systemd-resolved`, and they bypass the service's routes. The line hides the `systemd-resolved` socket and not its directory, because `/etc/resolv.conf` can be a symlink into that directory.
 
 `cradle-netns@` writes the `resolv.conf` before the unit starts. Its only nameserver is the router's end of the service's link, so it never changes while the unit runs.
+
+If the host's `/etc/resolv.conf` is a symlink, the mount goes over its target. Replacing the target, as `systemd-resolved` does, removes the mount from a running unit, which then sees the host's file. [`cradle-inject`](#cradle-inject) does not depend on the mount, and its drop-in has no `BindReadOnlyPaths=`.
 
 The unit's author is responsible for its sandbox, with two limits:
 
@@ -151,6 +153,8 @@ A service that needs setup privileges uses two `Unit=` lines: a oneshot that cre
 ### `cradle-inject`
 
 The injector is a static host binary. `Type=inject` runs it in a unit that the daemon writes, with the sandbox that `cradle-dns@` has. [Networking, DNS, and Services](../networking-and-services.md#inject) explains how to use it, and [Core and Plugins](separable-features.md#service-types) how types work.
+
+`cradle-inject` sends its DNS queries to the service's default gateway on port 53, which is the router's resolver, or to `-dns`. It ignores the nameservers in `/etc/resolv.conf`, so it keeps working when [the file is the host's](#the-unit).
 
 The box uses `http://nanogpt.cyac.internal` as its base URL. The key comes from `LoadCredential=` and never enters the credential store that boxes read from.
 

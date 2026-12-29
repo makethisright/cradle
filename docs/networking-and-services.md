@@ -106,7 +106,7 @@ In both modes, the router rejects ports 53 and 853 to anything but its own resol
 
 ## Services
 
-A `service` is a network namespace (`cradle-svc-<name>`) with something that runs in it. The router is its only way out, and `/etc/resolv.conf` has the router's resolver. What runs is one of these:
+A `service` is a network namespace (`cradle-svc-<name>`) with something that runs in it. The router is its only way out, and its resolver is the router's: `/etc/resolv.conf` names it, except for [`inject`](#inject), which asks its default gateway directly. What runs is one of these:
 
 - a prefab, with `--type`. `cradle` writes its unit, including the sandbox and the secrets;
 - [systemd units of your own](#your-own-units), with `--unit`.

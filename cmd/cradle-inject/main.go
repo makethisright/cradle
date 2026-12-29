@@ -27,13 +27,14 @@ func main() {
 	header := flag.String("header", "Authorization", "header to set on every request")
 	file := flag.String("value-file", "", "file holding the header's value, e.g. %d/<name> in a unit")
 	prefix := flag.String("prefix", "", `put before the file's contents, e.g. "Bearer "`)
+	dnsServer := flag.String("dns", "", "DNS server (IP or host:port); defaults to the default gateway on port 53")
 	flag.Parse()
 
 	value, err := readValue(*file)
 	if err != nil {
 		log.Fatal(err)
 	}
-	h, err := handler(*upstream, *header, *prefix+value)
+	h, err := handler(*upstream, *header, *prefix+value, *dnsServer)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -62,7 +63,7 @@ func readValue(path string) (string, error) {
 // handler forwards every request to upstream with header set to value,
 // replacing any value the caller sent. It adds no X-Forwarded-* headers
 // and drops the caller's, so the upstream learns nothing about the boxes.
-func handler(upstream, header, value string) (http.Handler, error) {
+func handler(upstream, header, value, dnsServer string) (http.Handler, error) {
 	u, err := url.Parse(upstream)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return nil, fmt.Errorf("-upstream %q: want an http or https URL", upstream)
@@ -70,7 +71,12 @@ func handler(upstream, header, value string) (http.Handler, error) {
 	if header == "" {
 		return nil, errors.New("-header is required")
 	}
+	dnsAddr, err := parseDNS(dnsServer)
+	if err != nil {
+		return nil, err
+	}
 	return &httputil.ReverseProxy{
+		Transport: transport(dnsAddr),
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(u) // also sends the upstream's Host
 			r.Out.Header.Set(header, value)
