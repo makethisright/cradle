@@ -24,6 +24,7 @@ import (
 	"github.com/makethisright/cradle/internal/proxy/auth/token"
 	"github.com/makethisright/cradle/internal/proxy/link"
 	"github.com/makethisright/cradle/internal/proxy/tunnel"
+	"github.com/makethisright/cradle/internal/version"
 )
 
 type serveOptions struct {
@@ -128,7 +129,7 @@ func serve(o serveOptions) error {
 	httpsServer.TLSConfig = tlsConfig
 	go func() { ended <- httpServer.ListenAndServe() }()
 	go func() { ended <- httpsServer.ListenAndServeTLS("", "") }()
-	slog.Info("serving", "version", version, "sites", domains, "http_port", o.HTTPPort, "https_port", o.HTTPSPort, "tunnel", o.Tunnel)
+	slog.Info("serving", "version", version.String(), "sites", domains, "http_port", o.HTTPPort, "https_port", o.HTTPSPort, "tunnel", o.Tunnel)
 
 	select {
 	case err := <-ended:

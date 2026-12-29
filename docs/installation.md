@@ -107,7 +107,7 @@ inputs.cradle.url = "github:makethisright/cradle";
 
 ## Releases and Versioning
 
-Versions follow [PrideVer](https://pridever.org) (`PROUD.DEFAULT.SHAME`) and are stored in [VERSION](../VERSION). Nix builds inject it via `-X main.version`; plain `go build` reports `dev`.
+Versions follow [PrideVer](https://pridever.org) (`PROUD.DEFAULT.SHAME`) and are stored in [VERSION](../VERSION). Nix builds inject it and the commit into `internal/version` via `-ldflags`, so `cradle version` prints `0.1.1 (092066c)`. Plain `go build` reports `dev` with the commit from Go's build info.
 
 To release:
 

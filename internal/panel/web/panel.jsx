@@ -1496,14 +1496,20 @@ function Choices({ label, value, choose, options }) {
   );
 }
 
-// Settings holds what this browser keeps for itself.
-function Settings({ brand, setBrand, mode, setMode, close }) {
+// Settings holds what this browser keeps for itself, and the daemon's version.
+function Settings({ brand, setBrand, mode, setMode, version, close }) {
   return (
     <Modal open onClose={close} size="m" title="Settings" code="This browser" footer={<Button onClick={close} data-autofocus="">Done</Button>}>
       {BRANDS.length > 1 ? (
         <Choices label="Theme" value={brand.id} choose={setBrand} options={BRANDS.map((b) => ({ id: b.id, brand: b.id, mode, name: b.name, hint: b.wordmark }))} />
       ) : null}
       <Choices label="Mode" value={mode} choose={setMode} options={MODES.map((m) => ({ ...m, brand: brand.id, mode: m.id, name: brand[m.id] }))} />
+      {version ? (
+        <div className="settings__version">
+          <span className="cy-mark">Daemon</span>
+          <code>{version}</code>
+        </div>
+      ) : null}
     </Modal>
   );
 }
@@ -1705,7 +1711,7 @@ function Panel() {
           {shell ? <TerminalPanel key={shell.id} box={shell.id} label={shell.name} onClose={() => setShell(null)} /> : null}
           <Bar graph={graph} at={at} problems={all.length} onSettings={() => setSettings(true)} />
           {dialog ? <dialog.Is {...dialog} close={() => setDialog(null)} saved={(failure, text) => finish(failure, text, dialog)} /> : null}
-          {settings ? <Settings brand={brand} setBrand={setBrand} mode={mode} setMode={setMode} close={() => setSettings(false)} /> : null}
+          {settings ? <Settings brand={brand} setBrand={setBrand} mode={mode} setMode={setMode} version={graph.version} close={() => setSettings(false)} /> : null}
         </View.Provider>
       ) : error ? null : <div className="empty"><Loader label="Loading" /></div>}
     </>

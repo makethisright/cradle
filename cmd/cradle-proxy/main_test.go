@@ -71,7 +71,7 @@ func TestParsePeers(t *testing.T) {
 // The proxy only has the code that it needs, and nothing of the daemon's.
 func TestImports(t *testing.T) {
 	const internal = "github.com/makethisright/cradle/internal/"
-	allowed := map[string]bool{"applog": true, "localca": true, "pages": true, "proxy": true, "proxy/auth": true, "proxy/auth/token": true, "proxy/link": true, "proxy/tunnel": true}
+	allowed := map[string]bool{"applog": true, "localca": true, "pages": true, "proxy": true, "proxy/auth": true, "proxy/auth/token": true, "proxy/link": true, "proxy/tunnel": true, "version": true}
 	out, err := exec.Command("go", "list", "-deps", ".").Output()
 	if err != nil {
 		t.Fatal(err)
