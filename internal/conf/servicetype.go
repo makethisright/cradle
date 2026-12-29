@@ -46,6 +46,10 @@ type Process struct {
 	// NetAdmin grants CAP_NET_ADMIN and AF_NETLINK instead of
 	// CAP_NET_BIND_SERVICE.
 	NetAdmin bool
+	// OwnDNS means the process queries the service's gateway DNS directly
+	// instead of reading /etc/resolv.conf, so its drop-in skips bind-mounting
+	// /etc/resolv.conf (avoiding symlink issues with systemd-resolved).
+	OwnDNS bool
 }
 
 // Oneshot reports whether p, which can be nil, sets something up and exits,

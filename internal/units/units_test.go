@@ -156,3 +156,35 @@ func TestGenerateOneshotExit(t *testing.T) {
 		}
 	}
 }
+
+func TestGenerateOwnDNS(t *testing.T) {
+	inj := conf.ServiceType{
+		Name:     "inject",
+		Settings: []conf.TypeSetting{{Key: "Upstream", Required: true}},
+		Process: func(s map[string]string) (conf.Process, error) {
+			return conf.Process{
+				Program: "cradle-inject",
+				Args:    []string{"-upstream", s["Upstream"]},
+				OwnDNS:  true,
+			}, nil
+		},
+	}
+	c, probs := conf.Build([]conf.Object{
+		{Kind: conf.KindService, Name: "api", Settings: []conf.Setting{
+			{Key: "Type", Value: "inject"},
+			{Key: "Upstream", Value: "https://example.com"},
+			{Key: "Route", Value: "default service:direct"},
+		}},
+	}, inj)
+	if len(probs) > 0 {
+		t.Fatal(probs)
+	}
+	o := Generate(c, probs, "/bin/cradle")
+	drop := o.Files["cradle-service@api.service.d/50-cradle.conf"]
+	if strings.Contains(drop, "BindReadOnlyPaths=") || strings.Contains(drop, "/etc/resolv.conf") {
+		t.Errorf("OwnDNS service drop-in should not bind-mount /etc/resolv.conf:\n%s", drop)
+	}
+	if !strings.Contains(drop, "After=cradle-dns@default.service\n") {
+		t.Errorf("OwnDNS service drop-in missing dns ordering:\n%s", drop)
+	}
+}

@@ -152,6 +152,8 @@ A service that needs setup privileges uses two `Unit=` lines: a oneshot that cre
 
 The injector is a static host binary. `Type=inject` runs it in a unit that the daemon writes, with the sandbox that `cradle-dns@` has. [Networking, DNS, and Services](../networking-and-services.md#inject) explains how to use it, and [Core and Plugins](separable-features.md#service-types) how types work.
 
+`cradle-inject` resolves its upstream directly against the service's default gateway on port 53 (or `-dns`), without reading `/etc/resolv.conf`, and its drop-in omits `BindReadOnlyPaths=...:/etc/resolv.conf`. That keeps it detached from `systemd-resolved` even when `/etc/resolv.conf` is a symlink into `/run/systemd/resolve`.
+
 The box uses `http://nanogpt.cyac.internal` as its base URL. The key comes from `LoadCredential=` and never enters the credential store that boxes read from.
 
 A public name can also be routed to an injector, but plain HTTP makes this unsafe as a default. If the box moves to a network without that route, `http://api.nano-gpt.com` sends its requests unencrypted over the internet. A `cyac.internal` name fails instead.
