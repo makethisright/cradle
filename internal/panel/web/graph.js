@@ -5,18 +5,41 @@ export const NODE = { width: 220, height: 108 };
 
 export const edgeID = (edge) => `${edge.from} > ${edge.to}`;
 
-// place returns deterministic node positions keyed by node id.
+// place returns deterministic node positions and routed intermediate waypoints
+// for forward edges that span multiple ranks.
 export function place({ nodes, edges }) {
   const g = new Graph();
-  g.setGraph({ rankdir: "LR", nodesep: 28, ranksep: 150 });
+  g.setGraph({ rankdir: "LR", nodesep: 28, edgesep: 28, ranksep: 150 });
   g.setDefaultEdgeLabel(() => ({}));
   for (const node of nodes) g.setNode(node.id, { ...NODE });
   for (const edge of edges) g.setEdge(edge.from, edge.to);
   layout(g);
-  return new Map(nodes.map(({ id }) => {
-    const { x, y } = g.node(id);
-    return [id, { x: x - NODE.width / 2, y: y - NODE.height / 2 }];
-  }));
+  return {
+    nodes: new Map(nodes.map(({ id }) => {
+      const { x, y } = g.node(id);
+      return [id, { x: x - NODE.width / 2, y: y - NODE.height / 2 }];
+    })),
+    edges: new Map(edges.flatMap((edge) => {
+      const { points } = g.edge(edge.from, edge.to);
+      return points.length > 3 && points[0].x < points[points.length - 1].x
+        ? [[edgeID(edge), points.slice(1, -1)]]
+        : [];
+    })),
+  };
+}
+
+// routedPath builds a smooth left-to-right SVG path through intermediate
+// waypoints and returns [path, labelX, labelY].
+export function routedPath(sourceX, sourceY, targetX, targetY, waypoints) {
+  const pts = [{ x: sourceX, y: sourceY }, ...waypoints, { x: targetX, y: targetY }];
+  let path = `M ${pts[0].x} ${pts[0].y}`;
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i];
+    const cx = (a.x + b.x) / 2;
+    path += ` C ${cx} ${a.y}, ${cx} ${b.y}, ${b.x} ${b.y}`;
+  }
+  const mid = waypoints[Math.floor(waypoints.length / 2)];
+  return [path, mid.x, mid.y];
 }
 
 // connected returns the ids of a node or edge and all upstream and downstream
