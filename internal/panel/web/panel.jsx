@@ -2,10 +2,10 @@ import "./globals.js";
 import "cy";
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { BaseEdge, Controls, Handle, MarkerType, Position, ReactFlow, getBezierPath, useConnection } from "@xyflow/react";
+import { Controls, Handle, MarkerType, Position, ReactFlow, useConnection } from "@xyflow/react";
 import "@xyflow/react/dist/base.css";
 import "./panel.css";
-import { NODE, boxesBehind, connected, edgeID, effects, fullName, matches, namesIn, ownName, place, problems, routeOf, routedPath } from "./graph.js";
+import { NODE, boxesBehind, connected, edgeID, effects, fullName, matches, namesIn, ownName, place, problems, routeOf } from "./graph.js";
 import { TerminalPanel } from "./terminal.jsx";
 
 const { Addon, Badge, Button, Checkbox, Field, Icon, Input, InputGroup, Loader, Menu, Metric, Modal, Notice, Panel: Box, Select, StatusBar, Table, Tabs } = window.Cy;
@@ -174,14 +174,6 @@ function GraphNode({ data: node }) {
 }
 const nodeTypes = { cradle: GraphNode };
 
-function GraphEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data, label, markerEnd, style, interactionWidth }) {
-  const [path, labelX, labelY] = data?.points?.length
-    ? routedPath(sourceX, sourceY, targetX, targetY, data.points)
-    : getBezierPath({ sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition });
-  return <BaseEdge id={id} path={path} labelX={labelX} labelY={labelY} label={label} markerEnd={markerEnd} style={style} interactionWidth={interactionWidth} />;
-}
-const edgeTypes = { cradle: GraphEdge };
-
 const actionLabel = (action) => (action === "route" ? "Add route" : `${action[0].toUpperCase()}${action.slice(1)}`);
 
 // ActionIcon renders a cy Icon or a matching 16x16 geometric stroke glyph.
@@ -262,17 +254,17 @@ function Flow() {
   const [nodes, setNodes] = useState([]);
   const [menu, setMenu] = useState(null);
   const flowRef = useRef(null);
-  const laid = useMemo(() => place(graph), [graph]);
 
   useEffect(() => {
+    const at = place(graph);
     setNodes((old) => graph.nodes.map((node) => {
       const was = old.find((n) => n.id === node.id);
       return {
         id: node.id, type: "cradle", data: node, ...NODE, measured: was?.measured,
-        moved: was?.moved, position: was?.moved ? was.position : laid.nodes.get(node.id),
+        moved: was?.moved, position: was?.moved ? was.position : at.get(node.id),
       };
     }));
-  }, [graph, laid]);
+  }, [graph]);
 
   useEffect(() => {
     const onKey = (e) => {
@@ -285,7 +277,8 @@ function Flow() {
   }, []);
 
   const resetLayout = () => {
-    setNodes((old) => old.map((n) => ({ ...n, moved: false, position: laid.nodes.get(n.id) ?? n.position })));
+    const at = place(graph);
+    setNodes((old) => old.map((n) => ({ ...n, moved: false, position: at.get(n.id) ?? n.position })));
     requestAnimationFrame(() => flowRef.current?.fitView({ padding: "40px", maxZoom: 1, duration: 200 }));
   };
 
@@ -341,17 +334,10 @@ function Flow() {
     setMenu({ x: event.clientX, y: event.clientY, from: document.activeElement, title: "Graph", items });
   };
 
-  const atLayout = (id) => {
-    const n = nodes.find((node) => node.id === id);
-    const p = laid.nodes.get(id);
-    return n && p && n.position.x === p.x && n.position.y === p.y;
-  };
   const edges = graph.edges.map((edge) => {
     const id = edgeID(edge);
-    const points = atLayout(edge.from) && atLayout(edge.to) ? laid.edges.get(id) : undefined;
     return {
-      id, type: "cradle", source: edge.from, target: edge.to, label: edgeLabel(edge),
-      data: points ? { points } : undefined,
+      id, source: edge.from, target: edge.to, label: edgeLabel(edge),
       className: [
         "edge", `edge--${edge.kind}`, edge.problems && "edge--problem",
         edge.names?.some((n) => n.name === "default") && "edge--default", edge.names?.some((n) => n.public) && "edge--public",
@@ -365,7 +351,7 @@ function Flow() {
     <>
       <ReactFlow
         onInit={(instance) => { flowRef.current = instance; }}
-        nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
+        nodes={nodes} edges={edges} nodeTypes={nodeTypes}
         onNodesChange={(changes) => setNodes((old) => changes.applyTo(old))}
         onNodeDragStop={(_, dragged) => setNodes((old) => old.map((n) => (n.id === dragged.id ? { ...n, moved: true } : n)))}
         onEdgeClick={(_, edge) => { setMenu(null); select(edge.id); }}
