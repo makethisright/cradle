@@ -15,15 +15,17 @@ import (
 	"github.com/makethisright/cradle/internal/httpapi"
 )
 
-// Plugin manages service secrets and validates that referenced secrets exist.
+// Plugin manages service secrets, and validates that referenced secrets exist and
+// have what the service's type wants.
 type Plugin struct {
 	store    Store
 	objects  core.Objects
 	services core.Services
+	types    []conf.ServiceType
 }
 
-func New(store Store, objects core.Objects, services core.Services) *Plugin {
-	p := &Plugin{store, objects, services}
+func New(store Store, objects core.Objects, services core.Services, types ...conf.ServiceType) *Plugin {
+	p := &Plugin{store, objects, services, types}
 	objects.Observe(core.Observer{Check: p.check})
 	return p
 }
@@ -36,8 +38,63 @@ func (p *Plugin) Routes(api, _ *http.ServeMux) {
 
 func (p *Plugin) Run(context.Context) error { return nil }
 
-// check rejects services referencing missing secrets and blocks removing
-// tenants that still have secrets (preventing a recreated tenant from
+// checked returns the settings of service o whose type checks their content.
+func (p *Plugin) checked(o conf.Object) []conf.TypeSetting {
+	i := slices.IndexFunc(p.types, func(t conf.ServiceType) bool { return slices.Equal(o.Get("Type"), []string{t.Name}) })
+	if o.Kind != conf.KindService || i < 0 {
+		return nil
+	}
+	var out []conf.TypeSetting
+	for _, s := range p.types[i].Settings {
+		if s.CheckFile != nil {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// checkValue rejects value as secret name if service o can't use it.
+func (p *Plugin) checkValue(o conf.Object, name string, value []byte) error {
+	for _, s := range p.checked(o) {
+		ref := conf.SecretPrefix + conf.NameOf(name)
+		if conf.TenantOf(o.Name) != conf.TenantOf(name) || !slices.Contains(o.Get(s.Key), ref) {
+			continue
+		}
+		if err := s.CheckFile(value); err != nil {
+			return fmt.Errorf("secret %s can't be %s= of service %s: %w", name, s.Key, o.Name, err)
+		}
+	}
+	return nil
+}
+
+// checkContent checks the secrets that service o didn't use before in the same
+// way, so that a service can still be edited if its secret is no longer valid.
+func (p *Plugin) checkContent(before *core.State, o conf.Object) error {
+	old, _ := before.Object(o.Kind, o.Name)
+	for _, s := range p.checked(o) {
+		if slices.Equal(old.Get("Type"), o.Get("Type")) && slices.Equal(old.Get(s.Key), o.Get(s.Key)) {
+			continue
+		}
+		for _, v := range o.Get(s.Key) {
+			own, ok := strings.CutPrefix(v, conf.SecretPrefix)
+			if !ok {
+				continue
+			}
+			name := conf.FullName(own, conf.TenantOf(o.Name))
+			value, err := p.store.get(name)
+			if err != nil {
+				return err
+			}
+			if err := p.checkValue(o, name, value); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// check rejects services referencing missing or unsuitable secrets and blocks
+// removing tenants that still have secrets (preventing a recreated tenant from
 // inheriting them).
 func (p *Plugin) check(e *core.Event) error {
 	for _, o := range e.Put {
@@ -49,6 +106,9 @@ func (p *Plugin) check(e *core.Event) error {
 			if !ok {
 				return fmt.Errorf("no secret %s: set it with cradle secret set", name)
 			}
+		}
+		if err := p.checkContent(e.Before, o); err != nil {
+			return err
 		}
 	}
 	for _, tenant := range e.RemoveTenants {
@@ -146,13 +206,19 @@ func (p *Plugin) with(name string, fn func(st *core.State, exists bool) error) e
 }
 
 func (p *Plugin) set(st *core.State, name string, value []byte, wait bool) error {
+	for _, o := range st.Objects {
+		if err := p.checkValue(o, name, value); err != nil {
+			return err
+		}
+	}
 	if err := p.store.Set(name, value); err != nil {
 		return err
 	}
 	var errs []error
 	for _, s := range users(st, name) {
 		if st.Problem(conf.KindService, s) == nil {
-			errs = append(errs, p.services.RestartService(s, true, wait))
+			// A oneshot can take long to start, and nothing can change meanwhile.
+			errs = append(errs, p.services.RestartService(s, true, wait && !st.Config.Services[s].Process.Oneshot()))
 		}
 	}
 	if err := errors.Join(errs...); err != nil {

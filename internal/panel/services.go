@@ -178,15 +178,6 @@ func (p *Plugin) setPrefab(o *conf.Object, req Prefab) error {
 		case s.File && isPath(v):
 			return fmt.Errorf("%s: want %s<name>", s.Key, conf.SecretPrefix)
 		default:
-			if s.File && s.CheckFile != nil {
-				if own, ok := strings.CutPrefix(v, conf.SecretPrefix); ok {
-					if raw, ok := req.Secrets[own]; ok {
-						if err := s.CheckFile([]byte(raw)); err != nil {
-							return fmt.Errorf("%s: %w", s.Key, err)
-						}
-					}
-				}
-			}
 			o.Set(s.Key, v)
 		}
 	}
@@ -268,40 +259,9 @@ func (p *Plugin) replaceSecret(r *http.Request, by map[string]string) error {
 	if err != nil {
 		return err
 	}
-	if err := p.checkSecret(name, []byte(req.Value)); err != nil {
-		return err
-	}
 	err = p.secrets.Replace(name, []byte(req.Value))
 	done(err, "secret replaced", "by", who, "secret", name)
 	return err
-}
-
-// checkSecret runs the CheckFile validators of any prefab services using secret
-// name.
-func (p *Plugin) checkSecret(name string, value []byte) error {
-	st, err := p.objects.Load()
-	if err != nil {
-		return err
-	}
-	ref := conf.SecretPrefix + conf.NameOf(name)
-	tenant := conf.TenantOf(name)
-	for _, o := range st.Objects {
-		if o.Kind != conf.KindService || conf.TenantOf(o.Name) != tenant {
-			continue
-		}
-		t := p.typeOf(o)
-		if t == nil {
-			continue
-		}
-		for _, s := range t.Settings {
-			if s.File && s.CheckFile != nil && slices.Contains(o.Get(s.Key), ref) {
-				if err := s.CheckFile(value); err != nil {
-					return fmt.Errorf("%s: %w", s.Key, err)
-				}
-			}
-		}
-	}
-	return nil
 }
 
 func (p *Plugin) removeSecret(r *http.Request, by map[string]string) error {

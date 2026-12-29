@@ -60,13 +60,15 @@ func TestErrors(t *testing.T) {
 
 func TestCheckFile(t *testing.T) {
 	check := wireguard.Type.Settings[0].CheckFile
-	if err := check([]byte("[Interface]\nPrivateKey = K\nAddress = 10.64.0.2/32\n\n[Peer]\nPublicKey = P\nAllowedIPs = 0.0.0.0/0\nEndpoint = 1.2.3.4:51820\n")); err != nil {
+	const key = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+	if err := check([]byte("[Interface]\nPrivateKey = " + key + "\nAddress = 10.64.0.2/32\n\n[Peer]\nPublicKey = " + key + "\nAllowedIPs = 0.0.0.0/0\nEndpoint = 1.2.3.4:51820\n")); err != nil {
 		t.Fatalf("valid config rejected: %v", err)
 	}
 	for _, bad := range []string{
 		"",
 		"[Interface]\nPrivateKey = K\n",
 		"[Interface]\nAddress = 10.64.0.2/32\nPostUp = echo hi\n",
+		"[Interface]\nPrivateKey = K\nAddress = 10.64.0.2/32\n\n[Peer]\nPublicKey = " + key + "\n",
 	} {
 		if err := check([]byte(bad)); err == nil {
 			t.Errorf("accepted invalid config %q", bad)

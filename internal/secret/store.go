@@ -48,6 +48,15 @@ func (s Store) Set(name string, value []byte) error {
 	return os.Rename(p+".new", p)
 }
 
+// get returns the value of secret name.
+func (s Store) get(name string) ([]byte, error) {
+	p, err := s.path(name)
+	if err != nil {
+		return nil, err
+	}
+	return os.ReadFile(p)
+}
+
 // Remove deletes secret name.
 func (s Store) Remove(name string) error {
 	p, err := s.path(name)

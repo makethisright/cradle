@@ -74,12 +74,16 @@ func process(s *conf.Service, cradle string) string {
 	if s.Process.NetAdmin {
 		capability, families = "CAP_NET_ADMIN", "AF_INET AF_INET6 AF_UNIX AF_NETLINK"
 	}
-	if len(s.Process.Stop) > 0 {
+	if s.Process.Oneshot() {
+		u.set("StartLimitIntervalSec", "0")
 		u.section("Service")
 		u.set("Type", "oneshot")
 		u.set("RemainAfterExit", "yes")
 		u.set("ExecStart", start)
 		u.set("ExecStop", execLine(s.Process.Stop))
+		u.set("TimeoutStartSec", "10") // systemd has none for a oneshot
+		u.set("Restart", "on-failure")
+		u.set("RestartSec", "5")
 		sandboxed(u, capability, families)
 	} else {
 		confined(u, "exec", start, capability, families)

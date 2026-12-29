@@ -140,6 +140,10 @@ func TestGenerateOneshotExit(t *testing.T) {
 	for _, want := range []string{
 		"Type=oneshot\n",
 		"RemainAfterExit=yes\n",
+		"StartLimitIntervalSec=0\n\n[Service]\n",
+		"TimeoutStartSec=10\n",
+		"Restart=on-failure\n",
+		"RestartSec=5\n",
 		"ExecStart=/bin/cradle-wg up wg0 %d/config\n",
 		"ExecStop=/bin/cradle-wg down wg0\n",
 		"AmbientCapabilities=CAP_NET_ADMIN\n",
@@ -149,11 +153,6 @@ func TestGenerateOneshotExit(t *testing.T) {
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in:\n%s", want, got)
-		}
-	}
-	for _, bad := range []string{"Restart=", "StartLimitIntervalSec="} {
-		if strings.Contains(got, bad) {
-			t.Errorf("unexpected %q in oneshot unit:\n%s", bad, got)
 		}
 	}
 }

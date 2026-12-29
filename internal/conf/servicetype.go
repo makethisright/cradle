@@ -26,7 +26,7 @@ type TypeSetting struct {
 	Required  bool               `json:"required,omitempty"`
 	File      bool               `json:"file,omitempty"`      // an absolute path on the host, or secret:<name>
 	Multiline bool               `json:"multiline,omitempty"` // file content can have several lines
-	CheckFile func([]byte) error `json:"-"`                   // checks file content when submitted inline
+	CheckFile func([]byte) error `json:"-"`                   // checks the content of a secret; its errors must not quote it
 }
 
 // Process is a program that runs in a service's netns. It runs without
@@ -47,6 +47,10 @@ type Process struct {
 	// CAP_NET_BIND_SERVICE.
 	NetAdmin bool
 }
+
+// Oneshot reports whether p, which can be nil, sets something up and exits,
+// instead of staying.
+func (p *Process) Oneshot() bool { return p != nil && len(p.Stop) > 0 }
 
 // Unreachable returns hosts that s's process connects to with no matching
 // route, normalized like Route names.

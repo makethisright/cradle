@@ -27,8 +27,11 @@ var Type = conf.ServiceType{
 }
 
 func checkConfig(data []byte) error {
-	_, err := render.ParseWGQuick(string(data))
-	return err
+	t, err := render.ParseWGQuick(string(data))
+	if err != nil {
+		return err
+	}
+	return t.CheckKeys()
 }
 
 func process(s map[string]string) (conf.Process, error) {

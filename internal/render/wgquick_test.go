@@ -47,11 +47,48 @@ func TestParseWGQuickRejects(t *testing.T) {
 		{"[Interface]\nAddress = nope\n", "Address = nope"},
 		{"[Interface]\nAddress = 10.0.0.2/32\nMTU = big\n", "MTU = big"},
 		{"PrivateKey = K\n", "line 1: want Key = Value"},
-		{"[Wat]\n", "unknown section [Wat]"},
+		{"[\"hunter2\"]\n", "line 1: want [Interface] or [Peer]"},
 	} {
 		_, err := ParseWGQuick(tc.in)
-		if err == nil || !strings.Contains(err.Error(), tc.want) {
+		if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "hunter2") {
 			t.Errorf("%q: got %v, want %q", tc.in, err, tc.want)
 		}
+	}
+}
+
+func TestCheckKeys(t *testing.T) {
+	const (
+		key  = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+		head = "[Interface]\nAddress = 10.0.0.2/32\n"
+		own  = head + "privatekey = " + key + "\n"
+		peer = "[Peer]\nPublicKey = " + key + "\n"
+	)
+	for _, tc := range []struct{ name, in, want string }{
+		{"valid", own + peer, ""},
+		{"preshared key", own + peer + "PresharedKey = " + key + "\n", ""},
+		{"no private key", head + peer, "needs a PrivateKey="},
+		{"no peer", own, "needs a [Peer]"},
+		{"first peer without key", own + "[Peer]\nAllowedIPs = 0.0.0.0/0\n" + peer, "[Peer] 1 needs a PublicKey="},
+		{"last peer without key", own + peer + "[Peer]\nAllowedIPs = 0.0.0.0/0\n", "[Peer] 2 needs a PublicKey="},
+		{"bad private key", head + "PrivateKey = hunter2\n" + peer, "PrivateKey= is not a WireGuard key"},
+		{"short public key", own + "[Peer]\nPublicKey = AAAA\n", "PublicKey= is not a WireGuard key"},
+		{"bad preshared key", own + peer + "PresharedKey = hunter2\n", "PresharedKey= is not a WireGuard key"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tun, err := ParseWGQuick(tc.in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = tun.CheckKeys()
+			if tc.want == "" {
+				if err != nil {
+					t.Error(err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "hunter2") {
+				t.Errorf("got %v, want %q", err, tc.want)
+			}
+		})
 	}
 }

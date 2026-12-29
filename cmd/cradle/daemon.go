@@ -72,7 +72,7 @@ func daemonPlugins() []fx.Option {
 			plugin(func(p *credential.Plugin) *credential.Plugin { return p }, fx.As(new(export.Part))),
 		),
 		fx.Options(
-			fx.Provide(func() secret.Store { return secret.Store{Dir: conf.SecretsDir} }, secret.New, func(p *secret.Plugin) panel.Secrets { return p }),
+			fx.Provide(newSecrets, func(p *secret.Plugin) panel.Secrets { return p }),
 			plugin(func(p *secret.Plugin) *secret.Plugin { return p }),
 		),
 		plugin(metrics.New),
@@ -162,6 +162,10 @@ func openGrants() (*grants.Store, error) { return grants.Open(filepath.Join(stat
 
 func openRequests() (*mcp.Store, error) {
 	return mcp.OpenStore(filepath.Join(stateDir, "requests.db"))
+}
+
+func newSecrets(objs core.Objects, services core.Services) *secret.Plugin {
+	return secret.New(secret.Store{Dir: conf.SecretsDir}, objs, services, serviceTypes...)
 }
 
 func newRunner(o daemonOptions) (*run.Runner, error) {

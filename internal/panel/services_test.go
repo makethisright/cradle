@@ -246,7 +246,7 @@ func TestServiceNotApplied(t *testing.T) {
 
 func TestWireGuardService(t *testing.T) {
 	objs, _, h := testPanel(t, admins{"default", "acme"})
-	const validWG = "[Interface]\nPrivateKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\nAddress = 10.64.0.2/32\nDNS = 10.64.0.1\n\n[Peer]\nPublicKey = BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=\nAllowedIPs = 0.0.0.0/0\nEndpoint = 198.51.100.1:51820\n"
+	const validWG = "[Interface]\nPrivateKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\nAddress = 10.64.0.2/32\nDNS = 10.64.0.1\n\n[Peer]\nPublicKey = BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA=\nAllowedIPs = 0.0.0.0/0\nEndpoint = 198.51.100.1:51820\n"
 	wgBody := func(extra map[string]any) string {
 		body := map[string]any{
 			"tenant":   "default",
