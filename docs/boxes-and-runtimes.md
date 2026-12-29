@@ -29,11 +29,12 @@ On every start, `cradle` writes `/etc/machine-id` (kept across reseeds), `/etc/s
 
 Unless `Root=keep` or the image label `cyac.nullvoid.space/root=keep` is set (or `Image=` is unset), `cradle` checks on start whether `Image=` resolves to a different digest:
 
-- On start, `cradle` checks whether `Image=` changed or its registry tag moved (with a **5-second** timeout).
+- On start, `cradle` checks whether `Image=` changed or its registry tag moved. The tag check has a **5-second** timeout.
 - When the digest differs, `cradle` clones the new image to `new`, copies SSH host keys from the old root, and swaps it with `zfs rename`.
 - The previous root remains at `prev` (and `prev.json`) until the next reseed.
 - While `prev` holds data not yet copied to the box's volumes, a start does not reseed. A changed `Image=` takes effect on the first start after the copy succeeds.
-- If the registry check times out or reseeding fails, the box starts on its existing disk and logs the error.
+- If the tag check fails, or the tag moved but reseeding fails before the swap, `cradle` logs the error and the box starts on its existing disk.
+- If `Image=` changed, or you ran `cradle reseed`, a failed reseed makes the start fail.
 - Removing `Image=` keeps the existing disk.
 
 `cradle reseed [--force [--destructive]] <name>` writes `reseed` in the box's dataset and calls `systemctl try-restart`:
@@ -56,7 +57,7 @@ Box volumes combine image `VOLUME` entries and `Volume=` keys.
 - Volume lists only grow. To remove a volume, delete its path from `kept_volumes` in `/var/lib/cradle/disks/<name>/image.json` and remove its directory from the data disk.
 - A volume path must be absolute and must not be `/`. `cradle-init` mounts volumes before it writes the network config, so a volume can be mounted over `/etc`.
 
-Increasing `DiskSize=` grows the root zvol on the next start, and grows the data zvol if `DataSize=` is unset. Neither disk shrinks. For the root disk, the VM grows its own filesystem (`x-systemd.growfs` or `resize2fs /dev/vda`). For the data disk, the host runs an offline `e2fsck -fp` and `resize2fs` on start.
+Increasing `DiskSize=` grows the root zvol on the next start, and grows the data zvol if `DataSize=` is unset. Neither disk shrinks. `cradle` doesn't grow the root disk's filesystem. The guest must do it, with `x-systemd.growfs` in the image's `/etc/fstab` or by running `resize2fs /dev/vda`. For the data disk, the host runs an offline `e2fsck -fp` and `resize2fs` on start.
 
 ## Export, Import, Clone, and Rename
 
@@ -71,7 +72,7 @@ Increasing `DiskSize=` grows the root zvol on the next start, and grows the data
 | `box/00000000`, ... | Its dataset's own files (`image.json` and the rest) as `zfs send`, in chunks of 4 MiB. `cat box/*` puts the stream back together. |
 | `disk/<disk>/00000000`, ... | Each of its disks (`root`, `data`, `prev`) as a full `zfs send`, chunked the same way. |
 
-The box's address and the grants for it do not go in the file. An imported box gets a new address, and its tokens are created again. A running box can be exported: its disks are snapshotted together, as if its power was cut at that moment. Every disk goes in the file in full, including one cloned from an image.
+The box's address and the grants for it do not go in the file. An imported box gets a new address, and you create its tokens again. A running box can be exported: its disks are snapshotted together, as if its power was cut at that moment. Every disk goes in the file in full, including one cloned from an image.
 
 `cradle import` names the box `--name`, or by default the name it was exported under. The name can be in any tenant that exists on the host. The import refuses a name that a box already uses, or that still has credentials. It refuses settings that are not valid on this host, for example one whose `Network=` the tenant doesn't have, before it receives the disks. If the credentials can't be saved, the box is still imported, and the command says so. `--machine-id` and `--host-keys` take `keep` (the default) or `new`. `new` gives the box its own machine ID, or removes its SSH host keys from `/etc/ssh` so that sshd creates new ones on the next boot. If the box's `/etc/hostname` still holds its old name, the import removes it and `/etc/hosts`, and the next start writes both for the new name.
 

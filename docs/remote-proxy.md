@@ -71,7 +71,8 @@ This adds the endpoint `public` and the unit `cradle-relay-public.service`.
 
 - Each peer needs a root domain of its own. No root domain of a proxy may be below another one.
 - A VPS with `services.cradle.enable = true` and `proxy.domain` serves its own boxes at that domain, beside the sites.
-- If the VPS serves HTTPS on another port than **443**, set `httpsPort` of the relay to it. Each relay keeps `sessions` connections open (default **2**, `--sessions` on `cradle-proxy relay`).
+- If the VPS serves HTTPS on another port than **443**, set `httpsPort` of the relay to it.
+- Each relay keeps `sessions` connections open (default **2**, `--sessions` on `cradle-proxy relay`).
 
 Without NixOS, the same is:
 

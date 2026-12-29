@@ -111,7 +111,7 @@ Versions follow [PrideVer](https://pridever.org) (`PROUD.DEFAULT.SHAME`) and are
 
 To release (`.github/workflows/release.yml`):
 
-1. Dispatch the **release** GitHub Actions workflow with `proud`, `default`, or `shame` — or run `scripts/release.sh proud|default|shame|<x.y.z>` locally — to update `VERSION` and regenerate `CHANGELOG.md`, and open a pull request titled `Release v<x.y.z>`.
+1. Dispatch the **release** GitHub Actions workflow with `proud`, `default`, or `shame`. It updates `VERSION`, regenerates `CHANGELOG.md`, and opens a pull request titled `Release v<x.y.z>`. To do this by hand, or to set an exact version, run `scripts/release.sh proud|default|shame|<x.y.z>`. The script only changes the two files, so open the pull request with that title yourself.
 2. Merge the pull request into `main`. When `VERSION` changes on `main`, the **release** workflow tags the merge commit `v<x.y.z>` and publishes the GitHub release with its `CHANGELOG.md` section.
 
 ## Testing Status
@@ -143,7 +143,8 @@ CI (`.github/workflows/go.yml`) builds `.#cradle` and runs `gofmt`, `go vet`, `g
 ### Not Built Yet
 
 - API socket authentication (beyond the `SO_PEERCRED` root check on state updates).
-- Terminal resize forwarding and exit status propagation in `cradle exec` (the admin panel shell supports both).
+- Terminal resize forwarding in `cradle exec` and the admin panel shell. The guest gets the terminal size once, when the command starts.
+- Exit status propagation in `cradle exec`. The admin panel shell shows it.
 - SSH front door.
 - Cloud Hypervisor `--landlock` confinement.
 - Auto-starting stopped boxes on proxy request.

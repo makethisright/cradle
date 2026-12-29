@@ -62,8 +62,9 @@ Route=default service:direct
 - a cycle of services;
 - a `default` route to a service that is not an exit;
 - two services with the same `Unit=`, in any tenant;
-- `Kind=direct` with `Unit=`, `Exit=` or `Route=`;
+- `Kind=direct` with `Type=`, `Unit=`, `Exit=` or `Route=`;
 - any other service without `Unit=` or `Type=`, or with both;
+- `Exit=` with `Type=`;
 - `DNS=` on a service that is not an exit.
 
 ### No route means no access
@@ -181,7 +182,7 @@ CapabilityBoundingSet=CAP_NET_ADMIN
 
 `cradle-wg` is the current `wg-quick` parser as a small binary. It creates `wg0` inside the service's namespace, so the encrypted packets follow the service's own routes. WireGuard inside WireGuard is therefore one more route. It logs and ignores `DNS=` in the file: the resolver uses `DNS=` from the `service`.
 
-Each tenant that uses WireGuard has its own service, unit and key. Two interfaces must not use the same key: the peer keeps one endpoint per key, so they would interrupt each other. `cradle` doesn't read the key and can't detect this.
+Each tenant that uses WireGuard has its own service, unit and key. Two interfaces must not use the same key: the peer keeps one endpoint per key, so they would interrupt each other. `cradle` checks the format of a key in a secret, but doesn't compare keys, so it doesn't detect this.
 
 An endpoint on a private address doesn't work through `direct`, which drops private ranges.
 

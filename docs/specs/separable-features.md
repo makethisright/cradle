@@ -121,7 +121,7 @@ type Boxes interface {
 	// writes them now, rather than within 5 seconds.
 	AddFiles(fn func(box string) ([]File, error))
 	SyncFiles()
-	// Describe has fn add to what `cradle list` shows for the boxes.
+	// Describe has fn add to what `cradle ls` shows for the boxes.
 	Describe(fn func([]api.Box) error)
 	Metrics(box string) (api.Metrics, error)
 	// Command prepares an exec.Cmd to run args inside a running box.
@@ -160,7 +160,7 @@ Changes happen one at a time, under one lock:
 4. It saves the change in one transaction.
 5. It updates the host, and calls each `Changed`.
 
-An observer can use the plugin's own tables, but must not call `Apply`, `Set` or `View`, which wait for the lock. No transaction is open while an observer runs.
+An observer can use the plugin's own tables, but must not call `Apply`, `Check`, `Set` or `View`, which wait for the lock. No transaction is open while an observer runs.
 
 `Apply` and `Set` return `ErrChanged` if the state changed since `Version`. A plugin can therefore check something first and then change it. If its check still holds, it tries again, because the other change can be unrelated.
 
