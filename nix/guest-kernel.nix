@@ -104,6 +104,33 @@ let
     "OVERLAY_FS"
     "BRIDGE_NETFILTER"
     "NETFILTER_XT_MATCH_ADDRTYPE"
+    # Kubernetes inside a box: CPU limits, pressure metrics, and what
+    # kube-proxy uses in its iptables and nftables modes.
+    "CFS_BANDWIDTH"
+    "PSI"
+    "NETFILTER_XT_MATCH_STATISTIC"
+    "NETFILTER_XT_MATCH_RECENT"
+    "NETFILTER_XT_MATCH_MARK"
+    "IP_NF_TARGET_REJECT"
+    "IP6_NF_TARGET_REJECT"
+    "NFT_NUMGEN"
+    "NFT_FIB_IPV4"
+    "NFT_FIB_IPV6"
+    "NFT_FIB_INET"
+    # CNIs, network policy and service meshes. iptables-nft turns -m limit
+    # into NFT_LIMIT.
+    "VXLAN"
+    "NETFILTER_XT_MATCH_MULTIPORT"
+    "NETFILTER_XT_MATCH_LIMIT"
+    "NFT_LIMIT"
+    "NETFILTER_XT_TARGET_REDIRECT"
+    "NETFILTER_NETLINK_QUEUE"
+    "NFT_QUEUE"
+    "IP_SET"
+    "IP_SET_HASH_IP"
+    "IP_SET_HASH_NET"
+    "IP_SET_HASH_IPPORT"
+    "NETFILTER_XT_SET"
   ]
   ++ lib.optionals stdenv.hostPlatform.isx86_64 [
     "PVH"
