@@ -1,231 +1,196 @@
 package egress
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io/fs"
 	"net/netip"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
-	"testing/synctest"
 	"time"
 
+	"github.com/makethisright/cradle/internal/conf"
+	"github.com/makethisright/cradle/internal/core"
 	"github.com/makethisright/cradle/internal/dns"
+	"github.com/makethisright/cradle/internal/render"
 )
 
 type fakeSets struct {
-	allowed []string
-	err     error
-	found   map[string]map[Destination]time.Time
+	allowed    map[string][]core.PortalAllowedPair
+	synced     map[string][]core.PortalAllowedPair
+	unresolved map[string]map[UnresolvedEntry]time.Time
+	fail       error
 }
 
-func (f *fakeSets) Allow(table string, addrs []netip.Addr) error {
-	f.allowed = append(f.allowed, fmt.Sprint(table, " ", addrs))
-	return f.err
-}
-
-func (f *fakeSets) Unresolved(table string) (map[Destination]time.Time, error) {
-	if m, ok := f.found[table]; ok {
-		return m, nil
+func (f *fakeSets) Allow(setName string, pairs []core.PortalAllowedPair) error {
+	if f.fail != nil {
+		return f.fail
 	}
-	return nil, fs.ErrNotExist
+	if f.allowed == nil {
+		f.allowed = map[string][]core.PortalAllowedPair{}
+	}
+	f.allowed[setName] = append(f.allowed[setName], pairs...)
+	return nil
 }
 
-var (
-	web = netip.MustParseAddr("10.44.1.3")
-	ci  = netip.MustParseAddr("10.44.1.4")
-)
+func (f *fakeSets) Sync(setName string, pairs []core.PortalAllowedPair) error {
+	if f.fail != nil {
+		return f.fail
+	}
+	if f.synced == nil {
+		f.synced = map[string][]core.PortalAllowedPair{}
+	}
+	f.synced[setName] = append([]core.PortalAllowedPair(nil), pairs...)
+	return nil
+}
 
-func newHelper(t *testing.T) (*Helper, *fakeSets) {
+func (f *fakeSets) Unresolved(setName string) (map[UnresolvedEntry]time.Time, error) {
+	return f.unresolved[setName], nil
+}
+
+func newTestHelper(t *testing.T, mode string) (*Helper, *fakeSets, *bytes.Buffer) {
 	t.Helper()
-	data, err := json.Marshal(dns.Zone{Clients: []dns.Client{
-		{From: netip.MustParsePrefix("10.44.1.0/24"), Egress: "audit", Names: map[string]netip.Addr{
-			"web.cyac.internal.": web, "ci.cyac.internal.": ci,
-			"api.cyac.internal.": netip.MustParseAddr("198.18.0.1"),
+	web := netip.MustParseAddr("10.44.1.3")
+	data, err := json.Marshal(dns.Zone{
+		Clients: []dns.Client{{
+			From:       netip.MustParsePrefix("10.44.1.0/24"),
+			Portal:     "web-egress",
+			Identities: map[netip.Addr]string{web: "box:web"},
 		}},
-		{From: netip.MustParsePrefix("10.44.255.1/32")},
-	}})
+		Portals: map[string]dns.Portal{
+			"web-egress": {Index: 0, Mode: mode, Exit: "direct"},
+		},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
-	sets := &fakeSets{found: map[string]map[Destination]time.Time{}}
-	h := &Helper{File: filepath.Join(dir, "zone.json"), Tenant: "acme", Sets: sets, Log: &Log{Dir: dir}}
-	if err := os.WriteFile(h.File, data, 0o644); err != nil {
+	zoneFile := filepath.Join(t.TempDir(), "default.json")
+	if err := os.WriteFile(zoneFile, data, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	return h, sets
+	sets := &fakeSets{unresolved: map[string]map[UnresolvedEntry]time.Time{}}
+	var events bytes.Buffer
+	h := &Helper{File: zoneFile, Tenant: "default", Node: "local", Sets: sets, Events: &events}
+	return h, sets, &events
 }
 
-func lookup(t *testing.T, h *Helper, from netip.Addr, name string, addrs ...string) error {
-	t.Helper()
-	l := dns.Lookup{From: from, Name: name, Type: "A", Addresses: []netip.Addr{}}
-	for _, a := range addrs {
-		l.Addresses = append(l.Addresses, netip.MustParseAddr(a))
+func TestHandleDrainSyncAndMetrics(t *testing.T) {
+	h, sets, events := newTestHelper(t, conf.Audit)
+	web := netip.MustParseAddr("10.44.1.3")
+
+	send := func(l dns.Lookup) error {
+		b, _ := json.Marshal(l)
+		return h.Handle(string(b))
 	}
-	request, err := json.Marshal(l)
-	if err != nil {
+
+	// Audited lookup: public IP goes into p0_audited, private IP ignored.
+	if err := send(dns.Lookup{
+		Portal:     "web-egress",
+		From:       web,
+		Name:       "api.github.com",
+		Type:       "A",
+		Addresses:  []netip.Addr{netip.MustParseAddr("140.82.121.4"), netip.MustParseAddr("10.0.0.1")},
+		Verdict:    conf.VerdictAudited,
+		DurationMs: 12.5,
+	}); err != nil {
 		t.Fatal(err)
 	}
-	return h.Handle(string(request))
-}
+	if got := sets.allowed[render.PortalAuditedSet(0)]; len(got) != 1 || got[0].DestIP.String() != "140.82.121.4" {
+		t.Fatalf("audited set = %+v", got)
+	}
 
-func records(t *testing.T, h *Helper, box string) []string {
-	t.Helper()
-	data, err := os.ReadFile(filepath.Join(h.Log.Dir, box+".jsonl"))
-	if err != nil {
+	// Explicitly allowed lookup goes into p0_allowed.
+	if err := send(dns.Lookup{
+		Portal:      "web-egress",
+		From:        web,
+		Name:        "ok.example.com",
+		Type:        "A",
+		Addresses:   []netip.Addr{netip.MustParseAddr("93.184.216.34")},
+		Verdict:     conf.VerdictAllowed,
+		MatchedRule: "ok.example.com",
+		DurationMs:  5.0,
+	}); err != nil {
 		t.Fatal(err)
 	}
-	return strings.Split(strings.TrimSpace(string(data)), "\n")
-}
-
-func TestHandle(t *testing.T) {
-	h, sets := newHelper(t)
-	for _, addrs := range [][]string{{"1.0.0.1", "10.0.0.1", "1.0.0.1", "1.0.0.2"}, {"192.168.1.1"}, nil} {
-		if err := lookup(t, h, web, "example.com.", addrs...); err != nil {
-			t.Error(err)
-		}
+	if got := sets.allowed[render.PortalAllowedSet(0)]; len(got) != 1 || got[0].DestIP.String() != "93.184.216.34" {
+		t.Fatalf("allowed set = %+v", got)
 	}
-	if want := []string{"cradle-box-web.acme [1.0.0.1 1.0.0.2]"}; !slices.Equal(sets.allowed, want) {
-		t.Errorf("allowed %q, want %q", sets.allowed, want)
-	}
-	if got := records(t, h, "web"); len(got) != 3 || !strings.Contains(got[0], `"name":"example.com.","type":"A","addresses":["1.0.0.1","10.0.0.1"`) {
-		t.Errorf("recorded %q", got)
-	}
-	for _, from := range []string{"10.44.1.5", "198.18.0.1", "10.44.255.1"} {
-		if err := lookup(t, h, netip.MustParseAddr(from), "example.com.", "1.0.0.1"); err == nil {
-			t.Errorf("a lookup of %s, which is not a box, was accepted", from)
-		}
-	}
-}
 
-// A failed write is slow, so one box must not cause many.
-func TestAllowFails(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		h, sets := newHelper(t)
-		sets.err = errors.New("full")
-		for range 3 {
-			if err := lookup(t, h, web, "example.com.", "1.0.0.1"); err == nil {
-				t.Error("no error")
-			}
-		}
-		if len(sets.allowed) != 1 {
-			t.Errorf("%d writes, want 1", len(sets.allowed))
-		}
-		if got := records(t, h, "web"); len(got) != 1 {
-			t.Errorf("recorded %q, want the lookup", got)
-		}
-		sets.err = nil
-		if err := lookup(t, h, ci, "example.com.", "1.0.0.1"); err != nil {
-			t.Errorf("the other box: %v", err)
-		}
-		time.Sleep(time.Second)
-		if err := lookup(t, h, web, "example.com.", "1.0.0.1"); err != nil {
-			t.Error(err)
-		}
-	})
-}
-
-func TestCollect(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		h, sets := newHelper(t)
-		first := time.Now()
-		https := Destination{netip.MustParseAddr("1.0.0.1"), "tcp", 443}
-		ping := Destination{netip.MustParseAddr("1.0.0.1"), "icmp", 0}
-		found := map[Destination]time.Time{https: first}
-		sets.found["cradle-box-web.acme"] = found
-		h.collect()
-		found = map[Destination]time.Time{https: first.Add(3 * time.Millisecond), ping: first}
-		sets.found["cradle-box-web.acme"] = found
-		h.collect()
-		sets.found["cradle-box-web.acme"] = map[Destination]time.Time{https: first.Add(2 * time.Hour)}
-		h.collect()
-
-		want := []string{
-			`{"time":"2000-01-01T00:00:00Z","address":"1.0.0.1","protocol":"tcp","port":443}`,
-			`{"time":"2000-01-01T00:00:00Z","address":"1.0.0.1","protocol":"icmp"}`,
-			`{"time":"2000-01-01T02:00:00Z","address":"1.0.0.1","protocol":"tcp","port":443}`,
-		}
-		if got := records(t, h, "web"); !slices.Equal(got, want) {
-			t.Errorf("recorded %q, want %q", got, want)
-		}
-	})
-}
-
-// A box that looks up as many names as it can must not push its other
-// records out, or use up another box's budget.
-func TestLimit(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		h, _ := newHelper(t)
-		if err := h.Log.unresolved("web", Destination{netip.MustParseAddr("1.0.0.1"), "tcp", 443}, time.Now()); err != nil {
-			t.Fatal(err)
-		}
-		const n = 20000
-		for i := range n {
-			if err := lookup(t, h, web, fmt.Sprintf("n%d.example.com.", i)); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if err := lookup(t, h, ci, "example.com."); err != nil {
-			t.Fatal(err)
-		}
-		time.Sleep(time.Minute)
-		if err := lookup(t, h, web, "last.example.com."); err != nil {
-			t.Fatal(err)
-		}
-
-		got := records(t, h, "web")
-		size := len(strings.Join(got, "\n"))
-		if !strings.Contains(got[0], `"port":443`) || size > lookupBurst+2*60*lookupRate {
-			t.Errorf("%d bytes, first record %s", size, got[0])
-		}
-		if want := fmt.Sprintf(`"missed":%d`, n-(len(got)-2)); !strings.Contains(got[len(got)-1], want) {
-			t.Errorf("last record %s, want %s", got[len(got)-1], want)
-		}
-		if got := records(t, h, "ci"); len(got) != 1 {
-			t.Errorf("the other box has %q", got)
-		}
-	})
-}
-
-func TestRepeats(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		h, _ := newHelper(t)
-		for _, wait := range []time.Duration{0, 59 * time.Minute, 2 * time.Minute} {
-			time.Sleep(wait)
-			if err := lookup(t, h, web, "example.com.", "1.0.0.1"); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if got := records(t, h, "web"); len(got) != 2 {
-			t.Errorf("recorded %q, want 2 records", got)
-		}
-	})
-}
-
-func TestRotate(t *testing.T) {
-	l := &Log{Dir: t.TempDir()}
-	path := filepath.Join(l.Dir, "web.jsonl")
-	if err := os.WriteFile(path, nil, 0o600); err != nil {
+	// Denied lookup does not add to sets, still records observation, metrics, and event log.
+	if err := send(dns.Lookup{
+		Portal:      "web-egress",
+		From:        web,
+		Name:        "bad.example.com",
+		Type:        "A",
+		Verdict:     conf.VerdictDenied,
+		MatchedRule: "bad.example.com",
+		DurationMs:  0.4,
+	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Truncate(path, maxFile-5); err != nil {
+
+	// Structured JSON event logs emitted.
+	if !strings.Contains(events.String(), `"msg":"portal_dns"`) || !strings.Contains(events.String(), `"bad.example.com"`) {
+		t.Errorf("events log missing expected JSON lines: %s", events.String())
+	}
+
+	// Drain returns all 3 observed domains and 2 dns_cache entries.
+	batch := h.Drain()
+	if len(batch.Observed) != 3 {
+		t.Fatalf("drained observed = %d, want 3: %+v", len(batch.Observed), batch.Observed)
+	}
+	if len(batch.DNSCache) != 2 {
+		t.Fatalf("drained dns_cache = %d, want 2: %+v", len(batch.DNSCache), batch.DNSCache)
+	}
+	// Second drain is empty.
+	if again := h.Drain(); len(again.Observed) != 0 || len(again.DNSCache) != 0 {
+		t.Fatalf("second drain not empty: %+v", again)
+	}
+
+	// Sync replaces p0_allowed.
+	wantPairs := []core.PortalAllowedPair{{ClientIP: web, DestIP: netip.MustParseAddr("140.82.121.4")}}
+	if err := h.Sync("web-egress", wantPairs); err != nil {
 		t.Fatal(err)
 	}
-	if err := l.write("web", []byte("{}")); err != nil {
-		t.Fatal(err)
+	if got := sets.synced[render.PortalAllowedSet(0)]; len(got) != 1 || got[0] != wantPairs[0] {
+		t.Fatalf("synced = %+v", got)
 	}
-	if err := l.write("web", []byte("[]    ")); err != nil {
-		t.Fatal(err)
+
+	// Low-cardinality metrics snapshot.
+	snap := h.Metrics()
+	pm := snap.Portals["web-egress"]
+	if pm.Lookups[conf.VerdictAudited] != 1 || pm.Lookups[conf.VerdictAllowed] != 1 || pm.Lookups[conf.VerdictDenied] != 1 {
+		t.Fatalf("metrics lookups = %+v", pm.Lookups)
 	}
-	if data, err := os.ReadFile(path); err != nil || string(data) != "[]    \n" {
-		t.Errorf("got %q, %v", data, err)
+	if pm.DNSDurationTotal != 3 {
+		t.Fatalf("metrics duration total = %d, want 3", pm.DNSDurationTotal)
 	}
-	if info, err := os.Stat(path + ".1"); err != nil || info.Size() != maxFile-2 {
-		t.Errorf("previous file: %v, %v", info, err)
+
+	// Unresolved direct-IP collection.
+	sets.unresolved[render.PortalUnresolvedSet(0)] = map[UnresolvedEntry]time.Time{
+		{ClientIP: web, DestIP: netip.MustParseAddr("203.0.113.7"), Protocol: "tcp", Port: 443}: time.Now().Add(-5 * time.Second),
+	}
+	h.collect()
+	ipBatch := h.Drain()
+	if len(ipBatch.Observed) != 1 || ipBatch.Observed[0].Kind != "ip" || ipBatch.Observed[0].Port != 443 {
+		t.Fatalf("ip batch = %+v", ipBatch.Observed)
+	}
+	if h.Metrics().Portals["web-egress"].UnresolvedPackets["audited"] != 1 {
+		t.Errorf("unresolved metric = %+v", h.Metrics().Portals["web-egress"].UnresolvedPackets)
+	}
+
+	// Helper netlink failure surfaces error.
+	sets.fail = errors.New("netlink down")
+	if err := send(dns.Lookup{
+		Portal:    "web-egress",
+		From:      web,
+		Name:      "fail.example.com",
+		Type:      "A",
+		Addresses: []netip.Addr{netip.MustParseAddr("1.2.3.4")},
+		Verdict:   conf.VerdictAllowed,
+	}); err == nil {
+		t.Errorf("expected netlink error")
 	}
 }

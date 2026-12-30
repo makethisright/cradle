@@ -169,7 +169,7 @@ func TestGraph(t *testing.T) {
 		"endpoint:gone":      {},
 		"endpoint:local":     {},
 		"box:web":            {"", "stopping: cleaning up", "<b>boom</b> Box doesn't respond."},
-		"network:dev":        {"egress audit", "", ""},
+		"network:dev":        {"", "", ""},
 		"service:api":        {"echo", "running", "No route to up.com."},
 		"service:direct":     {"internet", "", ""},
 		"service:idle":       {"wg2.service", "running", ""},

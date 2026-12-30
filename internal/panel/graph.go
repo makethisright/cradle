@@ -1,6 +1,7 @@
 package panel
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -55,6 +56,8 @@ type Node struct {
 	Metrics *api.Metrics `json:"metrics,omitempty"`
 	// ImagePorts are ports declared by the box's image (latent until exposed).
 	ImagePorts map[string]int `json:"imagePorts,omitempty"`
+	// Portal holds rule and observation counts for a portal node.
+	Portal *core.PortalSummary `json:"portal,omitempty"`
 }
 
 // The kinds of an Edge.
@@ -145,6 +148,10 @@ func (p *Plugin) graph(tenant string) (*Graph, error) {
 			if !n.Direct {
 				n.Actions = []string{actionRoute}
 			}
+		case conf.KindPortal:
+			n.Route = conf.DefaultRoute
+			n.Actions = []string{actionRoute, actionRemove}
+			p.describePortal(n, st.Config.Portals[o.Name])
 		case conf.KindBox:
 			if i := slices.IndexFunc(boxes, func(b api.Box) bool { return b.Name == o.Name }); i >= 0 {
 				describeBox(n, boxes[i])
@@ -242,8 +249,21 @@ func describeNetwork(n *Node, c *conf.Network) {
 	case c == nil:
 	case c.Sealed():
 		n.Detail = "sealed"
-	default:
-		n.Detail = "egress " + c.Egress
+	}
+}
+
+func (p *Plugin) describePortal(n *Node, c *conf.Portal) {
+	if c == nil {
+		return
+	}
+	n.Detail = c.Mode
+	if c.Exit() == "" {
+		n.Problems = append(n.Problems, "No exit route.")
+	}
+	if p.portals != nil {
+		if sum, err := p.portals.Summary(context.Background(), c.Name); err == nil {
+			n.Portal = &sum
+		}
 	}
 }
 

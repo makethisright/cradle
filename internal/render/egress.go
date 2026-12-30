@@ -7,9 +7,9 @@ import (
 	"github.com/makethisright/cradle/internal/conf"
 )
 
-// The sets in a box's table (see docs/specs/egress-audit.md), and how long
-// their entries last. The resolver's helper adds to Resolved and reads
-// Unresolved, whose entries are address, protocol and port.
+// The sets in a router's table for a portal (see docs/specs/portals.md), and
+// how long their entries last. The resolver's helper adds to the allowed and
+// audited sets and reads the unresolved set.
 const (
 	Resolved      = "resolved"
 	ResolvedFor   = 24 * time.Hour // since the last lookup or packet
@@ -17,38 +17,81 @@ const (
 	UnresolvedFor = time.Hour // since the first packet
 )
 
-// egress is the sets, and the rules for what a box on n sends. A
-// connection to an address that the box didn't look up is recorded, and
-// dropped if n enforces it. Ports 53 and 853 then still reach the router,
-// which rejects them, so that a client with a resolver of its own fails at
-// once. The port is 0 for protocols that have none.
-//
-// Only a packet's first fragment is recorded, as the others have no ports.
-// The router reassembles packets, so it forwards nothing without the first.
-func egress(n *conf.Network) string {
-	laterFragment, last := "accept", ""
-	if n.Egress == conf.Enforce {
-		laterFragment = "drop"
-		last = "\t\tmeta l4proto { tcp, udp } th dport { 53, 853 } accept\n\t\tdrop\n"
-	}
-	return fmt.Sprintf(`	set %[1]s {
-		type ipv4_addr
+// PortalChain is the nftables chain name for portal index idx in table inet router.
+func PortalChain(idx int) string { return fmt.Sprintf("portal-%d", idx) }
+
+// PortalAllowedSet is the nftables set of (saddr . daddr) pairs resolved from
+// allow rules on portal index idx.
+func PortalAllowedSet(idx int) string { return fmt.Sprintf("p%d_allowed", idx) }
+
+// PortalAuditedSet is the nftables set of (saddr . daddr) pairs resolved via
+// audit fallback on portal index idx.
+func PortalAuditedSet(idx int) string { return fmt.Sprintf("p%d_audited", idx) }
+
+// PortalUnresolvedSet is the nftables set of (saddr . daddr . proto . dport)
+// direct-to-IP attempts on portal index idx.
+func PortalUnresolvedSet(idx int) string { return fmt.Sprintf("p%d_unresolved", idx) }
+
+// portalSets returns the nftables set definitions for portal p.
+func portalSets(p *conf.Portal) string {
+	allowed := PortalAllowedSet(p.Index)
+	unresolved := PortalUnresolvedSet(p.Index)
+	var audited string
+	if p.Mode == conf.Audit {
+		audited = fmt.Sprintf(`	set %[1]s {
+		type ipv4_addr . ipv4_addr
 		flags dynamic,timeout
 		timeout %[2]ds
 		size 65536
 	}
-	set %[3]s {
-		type ipv4_addr . inet_proto . inet_service
+`, PortalAuditedSet(p.Index), int(ResolvedFor.Seconds()))
+	}
+	return fmt.Sprintf(`	set %[1]s {
+		type ipv4_addr . ipv4_addr
 		flags dynamic,timeout
-		timeout %[4]ds
+		timeout %[2]ds
+		size 65536
+	}
+%[3]s	set %[4]s {
+		type ipv4_addr . ipv4_addr . inet_proto . inet_service
+		flags dynamic,timeout
+		timeout %[5]ds
 		size 1024
 	}
-	chain egress {
-		ip daddr { %[5]s, %[6]s, 224.0.0.0/4, 255.255.255.255 } accept
-		ip daddr @%[1]s update @%[1]s { ip daddr } accept
-		ip frag-off & 0x1fff != 0 %[7]s
-		meta l4proto { tcp, udp } add @%[3]s { ip daddr . meta l4proto . th dport }
-		meta l4proto != { tcp, udp } add @%[3]s { ip daddr . meta l4proto . 0 }
-%[8]s	}
-`, Resolved, int(ResolvedFor.Seconds()), Unresolved, int(UnresolvedFor.Seconds()), n.Prefix(), conf.VIPRange, laterFragment, last)
+`, allowed, int(ResolvedFor.Seconds()), audited, unresolved, int(UnresolvedFor.Seconds()))
+}
+
+// portalChain returns the nftables chain for portal p. exitTable is the routing
+// table/mark of p's exit service, or "" if p has no exit configured yet.
+func portalChain(p *conf.Portal, exitTable string) string {
+	chain := PortalChain(p.Index)
+	allowed := PortalAllowedSet(p.Index)
+	unresolved := PortalUnresolvedSet(p.Index)
+	if exitTable == "" {
+		return fmt.Sprintf(`	chain %[1]s {
+		meta l4proto { tcp, udp } add @%[2]s { ip saddr . ip daddr . meta l4proto . th dport }
+		meta l4proto != { tcp, udp } add @%[2]s { ip saddr . ip daddr . meta l4proto . 0 }
+		drop
+	}
+`, chain, unresolved)
+	}
+	mark := fmt.Sprintf("ct mark set %[1]s meta mark set %[1]s accept", exitTable)
+	if p.Mode == conf.Audit {
+		audited := PortalAuditedSet(p.Index)
+		return fmt.Sprintf(`	chain %[1]s {
+		ip saddr . ip daddr @%[2]s update @%[2]s { ip saddr . ip daddr } %[5]s
+		ip saddr . ip daddr @%[3]s update @%[3]s { ip saddr . ip daddr } %[5]s
+		meta l4proto { tcp, udp } add @%[4]s { ip saddr . ip daddr . meta l4proto . th dport }
+		meta l4proto != { tcp, udp } add @%[4]s { ip saddr . ip daddr . meta l4proto . 0 }
+		%[5]s
+	}
+`, chain, allowed, audited, unresolved, mark)
+	}
+	return fmt.Sprintf(`	chain %[1]s {
+		ip saddr . ip daddr @%[2]s update @%[2]s { ip saddr . ip daddr } %[4]s
+		meta l4proto { tcp, udp } add @%[3]s { ip saddr . ip daddr . meta l4proto . th dport }
+		meta l4proto != { tcp, udp } add @%[3]s { ip saddr . ip daddr . meta l4proto . 0 }
+		drop
+	}
+`, chain, allowed, unresolved, mark)
 }

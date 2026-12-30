@@ -1,28 +1,34 @@
-// Package egress lets boxes connect to the addresses they look up, and
-// records these lookups and every connection to another address (see
-// docs/specs/egress-audit.md). The rules are in each box's nftables table;
-// this helper of the resolver (see package helper) maintains their sets.
+// Package egress runs inside each tenant's router netns (cradle-egress@<tenant>)
+// to maintain portal nftables sets, emit structured JSON event logs, collect
+// unresolved direct-IP attempts, and expose batched rollups and low-cardinality
+// Prometheus metrics to cradle daemon (see docs/specs/portals.md).
 package egress
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
+	"log/slog"
 	"net/netip"
+	"os"
 	"slices"
 	"sync"
 	"time"
 
 	"github.com/makethisright/cradle/internal/conf"
+	"github.com/makethisright/cradle/internal/core"
 	"github.com/makethisright/cradle/internal/dns"
 	"github.com/makethisright/cradle/internal/helper"
+	"github.com/makethisright/cradle/internal/portal"
 	"github.com/makethisright/cradle/internal/render"
 )
 
-// Report tells the helper at the other end of c about l.
+// Report tells the egress helper at the other end of c about lookup l.
 func Report(c *helper.Client, l dns.Lookup) error {
 	request, err := json.Marshal(l)
 	if err != nil {
@@ -31,34 +37,68 @@ func Report(c *helper.Client, l dns.Lookup) error {
 	return c.Call(string(request))
 }
 
-// Destination is where a box connected to. Port is 0 for protocols that
-// have none.
-type Destination struct {
-	Address  netip.Addr `json:"address"`
-	Protocol string     `json:"protocol"`
-	Port     uint16     `json:"port,omitempty"`
+const (
+	// maxNewDomainsPerHour caps distinct new observed domains per client per hour.
+	maxNewDomainsPerHour = 4096
+	maxBufferedObserved  = 32768
+	maxBufferedDNSCache  = 65536
+)
+
+// DNSDurationBuckets are the histogram upper bounds (in seconds) for
+// cradle_portal_dns_duration_seconds.
+var DNSDurationBuckets = []float64{0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0}
+
+// PortalMetrics holds low-cardinality counters and DNS latency histogram for
+// one portal.
+type PortalMetrics struct {
+	Lookups            map[string]uint64 `json:"lookups"`            // by verdict: allowed, audited, denied
+	UnresolvedPackets  map[string]uint64 `json:"unresolvedPackets"`  // by action: audited, dropped
+	CardinalityDropped uint64            `json:"cardinalityDropped"` // lookups dropped from observed due to cap
+	DNSDurationCounts  []uint64          `json:"dnsDurationCounts"`  // cumulative counts matching DNSDurationBuckets
+	DNSDurationSum     float64           `json:"dnsDurationSum"`
+	DNSDurationTotal   uint64            `json:"dnsDurationTotal"`
 }
 
-// Helper serves one tenant.
+// MetricsSnapshot is returned by cradle-egress@<tenant> when scraped by cradle daemon.
+type MetricsSnapshot struct {
+	Tenant  string                   `json:"tenant"`
+	Node    string                   `json:"node"`
+	Portals map[string]PortalMetrics `json:"portals"`
+}
+
+// SetStore abstracts router nftables set operations for testing.
+type SetStore interface {
+	Allow(setName string, pairs []core.PortalAllowedPair) error
+	Sync(setName string, pairs []core.PortalAllowedPair) error
+	Unresolved(setName string) (map[UnresolvedEntry]time.Time, error)
+}
+
+// Helper serves one tenant inside cradle-rt-<tenant>.
 type Helper struct {
-	File   string // the router's zone file, which root writes
+	File   string // /run/cradle-dns/<tenant>.json
 	Tenant string
-	Sets   interface {
-		// Allow lets the box with the given table connect to addrs, which
-		// are all different.
-		Allow(table string, addrs []netip.Addr) error
-		// Unresolved is where the box connected to without a lookup, and
-		// when first.
-		Unresolved(table string) (map[Destination]time.Time, error)
-	}
-	Log *Log
+	Node   string
+	Sets   SetStore
+	Events io.Writer // structured JSON event logs (defaults to os.Stdout)
 
-	mu     sync.Mutex
-	boxes  map[netip.Addr]string // as of loaded
-	loaded time.Time
-	failed map[string]failure // by box, for allow
+	mu      sync.Mutex
+	zone    dns.Zone
+	loaded  time.Time
+	failed  map[string]failure // by setName
+	eventLg *slog.Logger
 
-	recorded map[string]map[Destination]time.Time // by box, for Collect
+	// Per-client cardinality cap (new domains/hour).
+	clientCaps map[string]*cardinalityWindow
+
+	// Bounded in-memory rollup buffers drained by cradle daemon.
+	observed map[obsKey]*portal.ObservedDelta
+	dnsCache map[cacheKey]portal.DNSCacheDelta
+
+	// Deduplication for Collect of unresolved sets.
+	recorded map[string]map[UnresolvedEntry]time.Time // by portal
+
+	// Low-cardinality Prometheus metrics per portal.
+	metrics map[string]*PortalMetrics
 }
 
 type failure struct {
@@ -66,78 +106,311 @@ type failure struct {
 	err error
 }
 
-func (h *Helper) table(box string) string {
-	return render.BoxTable(conf.FullName(box, h.Tenant))
+type cardinalityWindow struct {
+	resetAt time.Time
+	seen    map[string]struct{}
 }
 
-// Handle carries out one request, which is a dns.Lookup.
+type obsKey struct {
+	portal, client, kind, target, proto string
+	port                                int
+}
+
+type cacheKey struct {
+	portal, clientIP, domain, ip string
+}
+
+func (h *Helper) node() string { return cmp.Or(h.Node, portal.DefaultNode) }
+
+func (h *Helper) eventLogger() *slog.Logger {
+	if h.eventLg == nil {
+		w := h.Events
+		if w == nil {
+			w = os.Stdout
+		}
+		h.eventLg = slog.New(slog.NewJSONHandler(w, nil))
+	}
+	return h.eventLg
+}
+
+func (h *Helper) loadZoneLocked() (dns.Zone, error) {
+	if time.Since(h.loaded) <= time.Second && (len(h.zone.Clients) > 0 || len(h.zone.Portals) > 0) {
+		return h.zone, nil
+	}
+	z, err := dns.ReadZone(h.File)
+	if err != nil {
+		return dns.Zone{}, err
+	}
+	h.zone, h.loaded = z, time.Now()
+	return z, nil
+}
+
+func (h *Helper) metricsLocked(portalName string) *PortalMetrics {
+	if h.metrics == nil {
+		h.metrics = map[string]*PortalMetrics{}
+	}
+	m := h.metrics[portalName]
+	if m == nil {
+		m = &PortalMetrics{
+			Lookups:           map[string]uint64{},
+			UnresolvedPackets: map[string]uint64{},
+			DNSDurationCounts: make([]uint64, len(DNSDurationBuckets)),
+		}
+		h.metrics[portalName] = m
+	}
+	return m
+}
+
+// Handle carries out one dns.Lookup report from cradle-dns@<tenant>.
 func (h *Helper) Handle(request string) error {
 	var l dns.Lookup
 	if err := json.Unmarshal([]byte(request), &l); err != nil {
 		return err
 	}
+	now := time.Now().UTC()
+
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	box, err := h.boxAt(l.From)
+
+	z, err := h.loadZoneLocked()
 	if err != nil {
 		return err
 	}
-	// First, so that a box can't avoid the record by making the rest fail.
-	if err := h.Log.lookup(box, l); err != nil {
-		log.Printf("recording a lookup of %s: %v", box, err)
+	p, ok := z.Portals[l.Portal]
+	if !ok {
+		return fmt.Errorf("unknown portal %q", l.Portal)
 	}
+	client := cmp.Or(z.ClientIdentity(l.From), l.From.String())
+
+	// Low-cardinality metrics.
+	m := h.metricsLocked(l.Portal)
+	m.Lookups[l.Verdict]++
+	if l.DurationMs >= 0 {
+		sec := l.DurationMs / 1000
+		m.DNSDurationSum += sec
+		m.DNSDurationTotal++
+		for i, b := range DNSDurationBuckets {
+			if sec <= b {
+				m.DNSDurationCounts[i]++
+			}
+		}
+	}
+
+	// Extract distinct public IPv4 addresses.
 	var public []netip.Addr
+	var ipStrings []string
 	for _, a := range l.Addresses {
 		if render.Public(a) && !slices.Contains(public, a) {
 			public = append(public, a)
+			ipStrings = append(ipStrings, a.String())
 		}
 	}
-	if len(public) > 0 {
-		if err := h.allow(box, public); err != nil {
-			return fmt.Errorf("allowing %s: %w", box, err)
+
+	// Structured JSON event log (stdout/journald -> VictoriaLogs / SIEM).
+	h.eventLogger().Info("portal_dns",
+		"node", h.node(),
+		"tenant", h.Tenant,
+		"portal", l.Portal,
+		"client", client,
+		"domain", l.Name,
+		"qtype", l.Type,
+		"ips", ipStrings,
+		"verdict", l.Verdict,
+		"rule", l.MatchedRule,
+	)
+
+	// Record into bounded rollup and dns_cache buffers (subject to per-client cap).
+	if h.allowCardinalityLocked(client, l.Name, now) {
+		h.recordObservedLocked(obsKey{portal: l.Portal, client: client, kind: "domain", target: l.Name}, l.Verdict, ipStrings, now)
+	} else {
+		m.CardinalityDropped++
+	}
+
+	if l.Verdict != conf.VerdictDenied && len(public) > 0 {
+		exp := now.Add(render.ResolvedFor).Unix()
+		for _, a := range public {
+			h.recordDNSCacheLocked(portal.DNSCacheDelta{
+				Portal:    l.Portal,
+				Node:      h.node(),
+				ClientIP:  l.From.String(),
+				Domain:    l.Name,
+				IP:        a.String(),
+				ExpiresAt: exp,
+			})
+		}
+		pairs := make([]core.PortalAllowedPair, len(public))
+		for i, a := range public {
+			pairs[i] = core.PortalAllowedPair{ClientIP: l.From, DestIP: a}
+		}
+		setName := render.PortalAllowedSet(p.Index)
+		if l.Verdict == conf.VerdictAudited {
+			setName = render.PortalAuditedSet(p.Index)
+		}
+		if err := h.allowLocked(setName, pairs); err != nil {
+			return fmt.Errorf("allowing on %s: %w", setName, err)
 		}
 	}
 	return nil
 }
 
-// boxAt is the name of the box at addr. It reads the zone again if it is
-// more than a second old, or doesn't have the box.
-func (h *Helper) boxAt(addr netip.Addr) (string, error) {
-	box, ok := h.boxes[addr]
-	if !ok || time.Since(h.loaded) > time.Second {
-		z, err := dns.ReadZone(h.File)
-		if err != nil {
-			return "", err
-		}
-		h.boxes, h.loaded = z.Boxes(), time.Now()
-		box, ok = h.boxes[addr]
+func (h *Helper) allowCardinalityLocked(client, domain string, now time.Time) bool {
+	if h.clientCaps == nil {
+		h.clientCaps = map[string]*cardinalityWindow{}
 	}
-	if !ok {
-		return "", fmt.Errorf("%s is not a box", addr)
+	w := h.clientCaps[client]
+	if w == nil || now.After(w.resetAt) {
+		w = &cardinalityWindow{resetAt: now.Add(time.Hour), seen: map[string]struct{}{}}
+		h.clientCaps[client] = w
 	}
-	return box, nil
+	if _, ok := w.seen[domain]; ok {
+		return true
+	}
+	if len(w.seen) >= maxNewDomainsPerHour {
+		return false
+	}
+	w.seen[domain] = struct{}{}
+	return true
 }
 
-// allow lets box connect to addrs. After an error, it tries again only
-// after a second: a failed write takes the kernel milliseconds, and a box
-// whose set is full could make the others wait.
-func (h *Helper) allow(box string, addrs []netip.Addr) error {
-	if f, ok := h.failed[box]; ok && time.Since(f.at) < time.Second {
+func (h *Helper) recordObservedLocked(k obsKey, verdict string, ips []string, at time.Time) {
+	if h.observed == nil {
+		h.observed = map[obsKey]*portal.ObservedDelta{}
+	}
+	ts := at.Unix()
+	d := h.observed[k]
+	if d == nil {
+		if len(h.observed) >= maxBufferedObserved {
+			return
+		}
+		d = &portal.ObservedDelta{
+			Portal:    k.portal,
+			Node:      h.node(),
+			Client:    k.client,
+			Kind:      k.kind,
+			Target:    k.target,
+			Proto:     k.proto,
+			Port:      k.port,
+			FirstSeen: ts,
+			LastSeen:  ts,
+		}
+		h.observed[k] = d
+	}
+	if ts < d.FirstSeen {
+		d.FirstSeen = ts
+	}
+	if ts >= d.LastSeen {
+		d.LastSeen = ts
+		d.LastVerdict = verdict
+		if len(ips) > 0 {
+			d.LastIPs = ips
+		}
+	}
+	switch verdict {
+	case conf.VerdictAllowed:
+		d.AllowedCount++
+	case conf.VerdictAudited:
+		d.AuditedCount++
+	case conf.VerdictDenied:
+		d.DeniedCount++
+	}
+}
+
+func (h *Helper) recordDNSCacheLocked(c portal.DNSCacheDelta) {
+	if h.dnsCache == nil {
+		h.dnsCache = map[cacheKey]portal.DNSCacheDelta{}
+	}
+	k := cacheKey{c.Portal, c.ClientIP, c.Domain, c.IP}
+	if _, exists := h.dnsCache[k]; !exists && len(h.dnsCache) >= maxBufferedDNSCache {
+		return
+	}
+	h.dnsCache[k] = c
+}
+
+func (h *Helper) allowLocked(setName string, pairs []core.PortalAllowedPair) error {
+	if h.Sets == nil {
+		return errors.New("no nftables sets configured")
+	}
+	if f, ok := h.failed[setName]; ok && time.Since(f.at) < time.Second {
 		return f.err
 	}
-	err := h.Sets.Allow(h.table(box), addrs)
+	err := h.Sets.Allow(setName, pairs)
 	if err == nil {
-		delete(h.failed, box)
+		delete(h.failed, setName)
 		return nil
 	}
 	if h.failed == nil {
 		h.failed = map[string]failure{}
 	}
-	h.failed[box] = failure{time.Now(), err}
+	h.failed[setName] = failure{time.Now(), err}
 	return err
 }
 
-// Collect records connections without a lookup until ctx ends.
+// Drain returns and clears the buffered observed rollups and dns_cache deltas.
+func (h *Helper) Drain() portal.DrainBatch {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var batch portal.DrainBatch
+	for _, d := range h.observed {
+		batch.Observed = append(batch.Observed, *d)
+	}
+	for _, c := range h.dnsCache {
+		batch.DNSCache = append(batch.DNSCache, c)
+	}
+	h.observed = nil
+	h.dnsCache = nil
+	return batch
+}
+
+// Sync replaces portalName's @p<idx>_allowed nftables set with pairs.
+func (h *Helper) Sync(portalName string, pairs []core.PortalAllowedPair) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.loaded = time.Time{} // force fresh zone read so new portals/modes are visible
+	z, err := h.loadZoneLocked()
+	if err != nil {
+		return err
+	}
+	p, ok := z.Portals[portalName]
+	if !ok {
+		return fmt.Errorf("unknown portal %q", portalName)
+	}
+	if h.Sets == nil {
+		return nil
+	}
+	return h.Sets.Sync(render.PortalAllowedSet(p.Index), pairs)
+}
+
+// Metrics returns a point-in-time snapshot of low-cardinality portal metrics.
+func (h *Helper) Metrics() MetricsSnapshot {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	snap := MetricsSnapshot{
+		Tenant:  h.Tenant,
+		Node:    h.node(),
+		Portals: map[string]PortalMetrics{},
+	}
+	for name, m := range h.metrics {
+		cp := PortalMetrics{
+			Lookups:            map[string]uint64{},
+			UnresolvedPackets:  map[string]uint64{},
+			CardinalityDropped: m.CardinalityDropped,
+			DNSDurationCounts:  slices.Clone(m.DNSDurationCounts),
+			DNSDurationSum:     m.DNSDurationSum,
+			DNSDurationTotal:   m.DNSDurationTotal,
+		}
+		for k, v := range m.Lookups {
+			cp.Lookups[k] = v
+		}
+		for k, v := range m.UnresolvedPackets {
+			cp.UnresolvedPackets[k] = v
+		}
+		snap.Portals[name] = cp
+	}
+	return snap
+}
+
+// Collect polls each portal's unresolved nftables set every 10 seconds until
+// ctx ends.
 func (h *Helper) Collect(ctx context.Context) {
 	tick := time.NewTicker(10 * time.Second)
 	defer tick.Stop()
@@ -152,33 +425,59 @@ func (h *Helper) Collect(ctx context.Context) {
 }
 
 func (h *Helper) collect() {
+	if h.Sets == nil {
+		return
+	}
 	z, err := dns.ReadZone(h.File)
 	if err != nil {
 		log.Print(err)
 		return
 	}
-	now := map[string]map[Destination]time.Time{}
-	for _, box := range z.Boxes() {
-		found, err := h.Sets.Unresolved(h.table(box))
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	nowRec := map[string]map[UnresolvedEntry]time.Time{}
+	for portalName, p := range z.Portals {
+		found, err := h.Sets.Unresolved(render.PortalUnresolvedSet(p.Index))
 		if errors.Is(err, fs.ErrNotExist) {
-			continue // the box isn't running
+			continue
 		} else if err != nil {
-			log.Printf("reading the connections of %s: %v", box, err)
-			now[box] = h.recorded[box]
+			log.Printf("reading unresolved connections of portal %s: %v", portalName, err)
+			nowRec[portalName] = h.recorded[portalName]
 			continue
 		}
-		now[box] = map[Destination]time.Time{}
-		for d, first := range found {
-			// An entry that expired and came back is a new connection. The
-			// time is computed, so the same entry's can differ a little.
-			if old, ok := h.recorded[box][d]; !ok || first.Sub(old) >= time.Minute {
-				if err := h.Log.unresolved(box, d, first); err != nil {
-					log.Printf("recording a connection of %s: %v", box, err)
-					continue // and try again next time
-				}
+		nowRec[portalName] = map[UnresolvedEntry]time.Time{}
+		verdict := conf.VerdictAudited
+		action := "audited"
+		if p.Mode == conf.Enforce {
+			verdict = conf.VerdictDenied
+			action = "dropped"
+		}
+		m := h.metricsLocked(portalName)
+		for u, first := range found {
+			if old, ok := h.recorded[portalName][u]; !ok || first.Sub(old) >= time.Minute {
+				client := cmp.Or(z.ClientIdentity(u.ClientIP), u.ClientIP.String())
+				m.UnresolvedPackets[action]++
+				h.eventLogger().Info("portal_ip",
+					"node", h.node(),
+					"tenant", h.Tenant,
+					"portal", portalName,
+					"client", client,
+					"dest_ip", u.DestIP.String(),
+					"proto", u.Protocol,
+					"port", u.Port,
+					"verdict", verdict,
+				)
+				h.recordObservedLocked(obsKey{
+					portal: portalName,
+					client: client,
+					kind:   "ip",
+					target: u.DestIP.String(),
+					proto:  u.Protocol,
+					port:   int(u.Port),
+				}, verdict, nil, first.UTC())
 			}
-			now[box][d] = first
+			nowRec[portalName][u] = first
 		}
 	}
-	h.recorded = now
+	h.recorded = nowRec
 }

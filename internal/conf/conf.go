@@ -25,6 +25,7 @@ import (
 const (
 	KindNetwork = "network"
 	KindService = "service"
+	KindPortal  = "portal"
 	KindBox     = "box"
 )
 
@@ -50,6 +51,7 @@ const (
 const (
 	MaxNetworkIndex = 253
 	MaxLinkIndex    = 127
+	MaxPortalIndex  = 1023
 	FirstMember     = 3   // a network's boxes: .3
 	LastMember      = 254 // to .254
 )
@@ -66,7 +68,25 @@ type Network struct {
 	Name   string  // full name (see FullName)
 	Index  int     // 0 to MaxNetworkIndex, leased; picks the /24
 	Routes []Route // Route=, any number
-	Egress string  // Egress=: Audit or Enforce, or "" on a sealed network
+}
+
+// Portal is a domain-filtering policy node between clients (networks or
+// services) and an exit service.
+type Portal struct {
+	Name   string  // full name (see FullName)
+	Index  int     // 0 to MaxPortalIndex, leased; names router chain and sets
+	Mode   string  // Mode=: Audit (default) or Enforce
+	Routes []Route // at most one default Route= to an exit service
+}
+
+// Exit is the full name of the exit service p routes to, or "" if none.
+func (p *Portal) Exit() string {
+	for _, r := range p.Routes {
+		if r.Name == "" && r.IsService() {
+			return r.Target
+		}
+	}
+	return ""
 }
 
 // Prefix is the network's subnet.
@@ -171,6 +191,7 @@ type Box struct {
 type Config struct {
 	Networks map[string]*Network
 	Services map[string]*Service
+	Portals  map[string]*Portal
 	Boxes    map[string]*Box
 
 	// VIPs is the virtual IP of each route for a name, leased.
@@ -240,7 +261,12 @@ func TenantOf(full string) string {
 // one bad object never takes down unrelated ones. types are those that a
 // service can have.
 func Build(objs []Object, types ...ServiceType) (*Config, []Problem) {
-	c := &Config{Networks: map[string]*Network{}, Services: map[string]*Service{}, Boxes: map[string]*Box{}}
+	c := &Config{
+		Networks: map[string]*Network{},
+		Services: map[string]*Service{},
+		Portals:  map[string]*Portal{},
+		Boxes:    map[string]*Box{},
+	}
 	var probs []Problem
 	for _, o := range objs {
 		if err := c.add(o, types); err != nil {
@@ -262,6 +288,8 @@ func (c *Config) add(o Object, types []ServiceType) error {
 		return c.parseNetwork(o.Name, ref, f)
 	case KindService:
 		return c.parseService(o.Name, ref, f, types)
+	case KindPortal:
+		return c.parsePortal(o.Name, ref, f)
 	case KindBox:
 		return c.parseBox(o.Name, ref, f)
 	}

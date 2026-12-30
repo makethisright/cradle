@@ -19,22 +19,44 @@ import (
 // RouterZone builds the zone of tenant's router: every network and
 // service sees the names it routes, and a network also its own boxes. A
 // sealed network has no link to the router, and no resolver.
-func RouterZone(c *conf.Config, tenant string) Zone {
-	z := Zone{Exits: map[string]Exit{}}
+func RouterZone(c *conf.Config, tenant string, portalRules ...map[string]PortalRules) Zone {
+	z := Zone{Portals: map[string]Portal{}, Exits: map[string]Exit{}}
+	var rules map[string]PortalRules
+	if len(portalRules) > 0 {
+		rules = portalRules[0]
+	}
 	client := func(from netip.Prefix, routes []conf.Route) Client {
-		cl := Client{From: from, Names: map[string]netip.Addr{}, Mapped: map[string]Mapped{}}
+		cl := Client{From: from, Names: map[string]netip.Addr{}, Mapped: map[string]Mapped{}, Identities: map[netip.Addr]string{}}
 		for _, r := range routes {
-			exit := c.Services[r.Service].IsExit()
+			if r.IsPortal() {
+				cl.Portal = r.Target
+				continue
+			}
+			exit := c.Services[r.Target].IsExit()
 			switch {
 			case r.Name == "":
-				cl.Default = r.Service
+				cl.Default = r.Target
 			case exit:
-				cl.Mapped[r.Name+"."] = Mapped{c.VIPs[r], r.Service}
+				cl.Mapped[r.Name+"."] = Mapped{c.VIPs[r], r.Target}
 			default:
 				cl.Names[r.Name+"."] = c.VIPs[r]
 			}
 		}
 		return cl
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.Portals)) {
+		p := c.Portals[name]
+		if conf.TenantOf(name) != tenant {
+			continue
+		}
+		pr := rules[name]
+		z.Portals[name] = Portal{
+			Index: p.Index,
+			Mode:  p.Mode,
+			Exit:  p.Exit(),
+			Allow: pr.Allow,
+			Deny:  pr.Deny,
+		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.Networks)) {
 		n := c.Networks[name]
@@ -42,10 +64,10 @@ func RouterZone(c *conf.Config, tenant string) Zone {
 			continue
 		}
 		cl := client(n.Prefix(), n.Routes)
-		cl.Egress = n.Egress
 		for box, b := range c.Boxes {
 			if b.Network == name {
 				cl.Names[conf.NameOf(box)+"."+zone] = b.Address
+				cl.Identities[b.Address] = conf.KindBox + ":" + box
 			}
 		}
 		z.Clients = append(z.Clients, cl)
@@ -60,7 +82,9 @@ func RouterZone(c *conf.Config, tenant string) Zone {
 		}
 		if !s.Direct {
 			_, end := s.Link()
-			z.Clients = append(z.Clients, client(netip.PrefixFrom(end.Addr(), 32), s.Routes))
+			cl := client(netip.PrefixFrom(end.Addr(), 32), s.Routes)
+			cl.Identities[end.Addr()] = conf.KindService + ":" + name
+			z.Clients = append(z.Clients, cl)
 		}
 	}
 	return z

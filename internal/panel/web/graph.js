@@ -48,22 +48,32 @@ export function boxesBehind({ nodes, edges }, id) {
   return nodes.filter((node) => node.kind === "box" && seen.has(node.id)).map((node) => node.name);
 }
 
-// routeOf returns the service that the route with that name leads to, or "".
-// from is the id of the network or service that has the route.
+// routeOf returns the target that the route with that name leads to ("portal:<name>"
+// for a portal, or "<service>" for a service), or "".
 export function routeOf({ nodes, edges }, from, name) {
   const edge = edges.find((e) => e.kind === "route" && e.from === from && e.names.some((n) => n.name === name));
-  return edge ? nodes.find((node) => node.id === edge.to).name : "";
+  if (!edge) return "";
+  const node = nodes.find((n) => n.id === edge.to);
+  if (!node) return "";
+  return node.kind === "portal" ? `portal:${node.name}` : node.name;
 }
 
 // effects computes side effects of route changes. from in each change is the id of
-// the network or service that has the route.
+// the network, service, or portal that has the route.
 //   breaks   router restarts because the first route to a direct exit was added
 //            or the last one was removed
 //   cut      networks losing their last route (and their router link)
 //   restart  running boxes on networks gaining their first route, which need a
 //            restart to pick up their gateway and resolver
 export function effects({ nodes, edges }, changes, { exitChanged = false } = {}) {
-  const id = (name) => nodes.find((n) => n.kind === "service" && n.name === name)?.id;
+  const id = (ref) => {
+    if (!ref) return undefined;
+    if (ref.startsWith("portal:")) {
+      const name = ref.slice("portal:".length);
+      return nodes.find((n) => n.kind === "portal" && n.name === name)?.id;
+    }
+    return nodes.find((n) => n.kind === "service" && n.name === ref)?.id;
+  };
   // count returns the number of matching routes before and after changes.
   const count = (match) => {
     const before = edges.filter((e) => e.kind === "route" && match(e.from, e.to)).reduce((n, e) => n + e.names.length, 0);
