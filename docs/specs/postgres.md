@@ -1,6 +1,6 @@
 # PostgreSQL Storage
 
-Status: **draft**.
+Status: **deferred** (future milestone; `cradle` stays on SQLite for now, with [Portals](portals.md) keeping the schema, `node` column, and storage interfaces PostgreSQL-ready).
 
 `cradle` replaces its three local SQLite files (`state.db`, `tokens.db`, `requests.db`) and flat JSONL egress logs (`/var/log/cradle-egress/...`) with a single PostgreSQL database.
 
