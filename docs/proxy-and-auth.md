@@ -39,7 +39,7 @@ cradle-proxy serve --site boxes.example.com=unix:/run/cradle/links/local.sock
 ### Exposing Ports
 
 ```sh
-cradle expose web app=8000              # https://app.web.<domain> (no ports: image default labels)
+cradle expose web app=8000              # https://app.web.default.<domain> (no ports: image default labels)
 cradle expose --public web site=8788    # public port; app stays private
 cradle unexpose web site                # remove one port
 cradle unexpose web                     # remove all ports

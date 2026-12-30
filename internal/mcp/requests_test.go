@@ -27,11 +27,11 @@ func TestAsk(t *testing.T) {
 		want    string // the service
 		err     string
 	}{
-		"only exit":         {routes: named, names: []string{"New.com.", "new.com"}, want: "direct"},
-		"given service":     {routes: named, names: []string{"new.com"}, service: "vpn", want: "vpn"},
-		"service by name":   {routes: named, names: []string{"api.cyac.internal"}, want: "api"},
-		"default and api":   {routes: []string{"default service:vpn"}, names: []string{"api.cyac.internal"}, want: "api"},
-		"default, other":    {routes: []string{"default service:vpn"}, names: []string{"new.com"}, service: "direct", want: "direct"},
+		"only exit":         {routes: named, names: []string{"New.com.", "new.com"}, want: "direct.default"},
+		"given service":     {routes: named, names: []string{"new.com"}, service: "vpn", want: "vpn.default"},
+		"service by name":   {routes: named, names: []string{"api.cyac.internal"}, want: "api.default"},
+		"default and api":   {routes: []string{"default service:vpn"}, names: []string{"api.cyac.internal"}, want: "api.default"},
+		"default, other":    {routes: []string{"default service:vpn"}, names: []string{"new.com"}, service: "direct", want: "direct.default"},
 		"sealed":            {names: []string{"new.com"}, service: "direct", err: "sealed"},
 		"sealed, no exit":   {names: []string{"new.com"}, err: "uses 0 exits"},
 		"two exits":         {routes: append(named, "b.com service:vpn"), names: []string{"new.com"}, err: "uses 2 exits"},
@@ -59,7 +59,7 @@ func TestAsk(t *testing.T) {
 			if c.reason == "" {
 				c.reason = "need it"
 			}
-			r, err := d.ask("a", c.names, c.service, c.reason)
+			r, err := d.ask("a.default", c.names, c.service, c.reason)
 			if c.err != "" {
 				if err == nil || !strings.Contains(err.Error(), c.err) {
 					t.Errorf("%v, want %q", err, c.err)
@@ -69,7 +69,7 @@ func TestAsk(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || r.Service != c.want || r.Status != api.Pending || len(r.Names) != 1 || r.Network != "dev" {
+			if err != nil || r.Service != c.want || r.Status != api.Pending || len(r.Names) != 1 || r.Network != "dev.default" {
 				t.Errorf("%+v, %v", r, err)
 			}
 			if after := d.routes(); !slices.Equal(before, after) {
@@ -81,7 +81,7 @@ func TestAsk(t *testing.T) {
 
 func TestDecide(t *testing.T) {
 	d := newDaemon(t, "known.com service:direct")
-	r := d.mustAsk("a", "new.com")
+	r := d.mustAsk("a.default", "new.com")
 	var got api.Request
 	d.must("POST", "/v1/requests/"+itoa(r.ID)+"/approve", nil, &got)
 	if got.Status != api.Approved || got.By != byHost || got.URL != "https://x.test/__cradle/requests/1" {
@@ -97,18 +97,18 @@ func TestDecide(t *testing.T) {
 		}
 	}
 
-	denied := d.mustAsk("a", "bad.com")
+	denied := d.mustAsk("a.default", "bad.com")
 	d.must("POST", "/v1/requests/"+itoa(denied.ID)+"/deny", nil, &got)
 	if got.Status != api.Denied || !slices.Equal(d.routes(), want) {
 		t.Errorf("%+v, routes %q", got, d.routes())
 	}
 
 	// What changed since the request can't be approved, and stays pending.
-	moved, routed := d.mustAsk("b", "b.com"), d.mustAsk("a", "late.com")
-	d.put(conf.KindNetwork, "lab", "Route=known.com service:direct")
-	d.put(conf.KindBox, "b", "Image=i", "Network=lab")
-	d.put(conf.KindNetwork, "dev", "Route=known.com service:direct", "Route=late.com service:vpn")
-	for id, want := range map[int64]string{moved.ID: "no longer in network dev", routed.ID: "already has a route for late.com"} {
+	moved, routed := d.mustAsk("b.default", "b.com"), d.mustAsk("a.default", "late.com")
+	d.put(conf.KindNetwork, "lab.default", "Route=known.com service:direct")
+	d.put(conf.KindBox, "b.default", "Image=i", "Network=lab")
+	d.put(conf.KindNetwork, "dev.default", "Route=known.com service:direct", "Route=late.com service:vpn")
+	for id, want := range map[int64]string{moved.ID: "no longer in network dev.default", routed.ID: "already has a route for late.com"} {
 		if err := d.refused("POST", "/v1/requests/"+itoa(id)+"/approve", nil); !strings.Contains(err, want) {
 			t.Errorf("%s, want %q", err, want)
 		}
@@ -127,7 +127,7 @@ func TestDecide(t *testing.T) {
 // An approval that is saved but can't be applied is still an approval.
 func TestDecideUnapplied(t *testing.T) {
 	d := newDaemon(t, "known.com service:direct")
-	r := d.mustAsk("a", "new.com")
+	r := d.mustAsk("a.default", "new.com")
 	d.objects.Zones = "/dev/null/zones"
 	if _, err := d.decide(r.ID, true, "me"); err == nil || !strings.Contains(err.Error(), "saved, but not applied") {
 		t.Errorf("%v", err)
@@ -161,8 +161,8 @@ func TestAccessPage(t *testing.T) {
 	d := newDaemon(t, "known.com service:direct")
 	d.addAcme()
 	mine, acme := approvers{"default": "me"}, approvers{"acme": "them"}
-	first := d.mustAsk("a", "one.com")
-	other := d.mustAsk("b", "two.com")
+	first := d.mustAsk("a.default", "one.com")
+	other := d.mustAsk("b.default", "two.com")
 	path := RequestsPath + "/" + itoa(first.ID)
 	approve := url.Values{"do": {"approve"}, "id": {itoa(first.ID)}}
 
@@ -185,16 +185,16 @@ func TestAccessPage(t *testing.T) {
 		t.Fatalf("%d to %q: %s", w.Code, w.Header().Get("Location"), w.Body)
 	}
 	p, err := d.accessPage(mine, other.ID)
-	if err != nil || p.Request == nil || p.Request.ID != other.ID || len(p.Pending) != 0 || !slices.Equal(p.Boxes, []string{"a", "b"}) {
+	if err != nil || p.Request == nil || p.Request.ID != other.ID || len(p.Pending) != 0 || !slices.Equal(p.Boxes, []string{"a.default", "b.default"}) {
 		t.Fatalf("%+v, %v", p, err)
 	}
-	if len(p.Access) != 2 || p.Access[0].Name != "one.com" || p.Access[0].By != "me" || p.Access[0].Box != "a" || p.Access[1].Name != "known.com" || !p.Access[1].Approved.IsZero() {
+	if len(p.Access) != 2 || p.Access[0].Name != "one.com" || p.Access[0].By != "me" || p.Access[0].Box != "a.default" || p.Access[1].Name != "known.com" || !p.Access[1].Approved.IsZero() {
 		t.Errorf("access %+v", p.Access)
 	}
 
 	// Only approved routes can be revoked, and by the tenant's approver.
 	revoke := func(by approvers, name string) int {
-		return visitPage(d, by, "POST", RequestsPath, url.Values{"do": {"revoke"}, "network": {"dev"}, "service": {"direct"}, "name": {name}}).Code
+		return visitPage(d, by, "POST", RequestsPath, url.Values{"do": {"revoke"}, "network": {"dev.default"}, "service": {"direct.default"}, "name": {name}}).Code
 	}
 	if a, b := revoke(acme, "one.com"), revoke(mine, "known.com"); a != http.StatusConflict || b != http.StatusConflict {
 		t.Errorf("revoked: %d, %d", a, b)
@@ -221,10 +221,10 @@ func TestAccessPage(t *testing.T) {
 func TestAccessPageHTML(t *testing.T) {
 	d := newDaemon(t, "known.com service:direct")
 	me := approvers{"default": "me"}
-	if _, err := d.decide(d.mustAsk("a", "old.com").ID, true, "token:1"); err != nil {
+	if _, err := d.decide(d.mustAsk("a.default", "old.com").ID, true, "token:1"); err != nil {
 		t.Fatal(err)
 	}
-	r, err := d.ask("a", []string{"new.com"}, "", `<script>alert("x")</script>`)
+	r, err := d.ask("a.default", []string{"new.com"}, "", `<script>alert("x")</script>`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,20 +256,20 @@ func TestAccessPageHTML(t *testing.T) {
 // Approvals for a name in the request come first, from every network.
 func TestAccessOrder(t *testing.T) {
 	d := newDaemon(t, "known.com service:direct")
-	d.put(conf.KindNetwork, "lab", "Route=known.com service:direct")
-	d.put(conf.KindBox, "c", "Image=i", "Network=lab")
+	d.put(conf.KindNetwork, "lab.default", "Route=known.com service:direct")
+	d.put(conf.KindBox, "c.default", "Image=i", "Network=lab")
 	for _, names := range [][]string{{"a.com"}, {"same.com"}} {
-		if _, err := d.decide(d.mustAsk("a", names...).ID, true, "me"); err != nil {
+		if _, err := d.decide(d.mustAsk("a.default", names...).ID, true, "me"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	r := d.mustAsk("c", "same.com")
+	r := d.mustAsk("c.default", "same.com")
 	p, err := d.accessPage(approvers{"default": "me"}, r.ID)
 	var names []string
 	for _, a := range p.Access {
 		names = append(names, a.Network+" "+a.Name)
 	}
-	if want := []string{"dev same.com", "dev a.com", "dev known.com", "lab known.com"}; err != nil || !slices.Equal(names, want) {
+	if want := []string{"dev.default same.com", "dev.default a.com", "dev.default known.com", "lab.default known.com"}; err != nil || !slices.Equal(names, want) {
 		t.Errorf("%q, %v, want %q", names, err, want)
 	}
 }

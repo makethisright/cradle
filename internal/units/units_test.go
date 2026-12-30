@@ -126,7 +126,7 @@ func TestGenerateOneshotExit(t *testing.T) {
 		},
 	}
 	c, probs := conf.Build([]conf.Object{
-		{Kind: conf.KindService, Name: "mullvad", Settings: []conf.Setting{
+		{Kind: conf.KindService, Name: "mullvad.default", Settings: []conf.Setting{
 			{Key: "Type", Value: "wireguard"},
 			{Key: "ConfigFile", Value: "secret:mullvad"},
 			{Key: "Route", Value: "default service:direct"},
@@ -136,7 +136,7 @@ func TestGenerateOneshotExit(t *testing.T) {
 		t.Fatal(probs)
 	}
 	o := Generate(c, probs, "/bin/cradle")
-	got := o.Files["cradle-service@mullvad.service"]
+	got := o.Files["cradle-service@mullvad.default.service"]
 	for _, want := range []string{
 		"Type=oneshot\n",
 		"RemainAfterExit=yes\n",

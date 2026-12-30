@@ -1,8 +1,8 @@
-==> cradle-attach@mullvad.service <==
+==> cradle-attach@mullvad.default.service <==
 # Written by cradle.service, which replaces any changes.
 
 [Unit]
-Description=cradle routes to service mullvad
+Description=cradle routes to service mullvad.default
 PartOf=cradle.target
 PartOf=cradle-router@default.service
 After=cradle-router@default.service
@@ -15,14 +15,14 @@ After=cradle.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/bin/cradle run start attach mullvad
-ExecStop=/bin/cradle run stop attach mullvad
+ExecStart=/bin/cradle run start attach mullvad.default
+ExecStop=/bin/cradle run stop attach mullvad.default
 
-==> cradle-attach@nanogpt.service <==
+==> cradle-attach@nanogpt.default.service <==
 # Written by cradle.service, which replaces any changes.
 
 [Unit]
-Description=cradle routes to service nanogpt
+Description=cradle routes to service nanogpt.default
 PartOf=cradle.target
 PartOf=cradle-router@default.service
 After=cradle-router@default.service
@@ -35,43 +35,43 @@ After=cradle.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/bin/cradle run start attach nanogpt
-ExecStop=/bin/cradle run stop attach nanogpt
+ExecStart=/bin/cradle run start attach nanogpt.default
+ExecStop=/bin/cradle run stop attach nanogpt.default
 
-==> cradle-attach@prefab.service <==
+==> cradle-attach@prefab.default.service <==
 # Written by cradle.service, which replaces any changes.
 
 [Unit]
-Description=cradle routes to service prefab
+Description=cradle routes to service prefab.default
 PartOf=cradle.target
 PartOf=cradle-router@default.service
 After=cradle-router@default.service
 Requisite=cradle-router@default.service
-BindsTo=cradle-service@prefab.service
-After=cradle-service@prefab.service
+BindsTo=cradle-service@prefab.default.service
+After=cradle-service@prefab.default.service
 Wants=cradle.service
 After=cradle.service
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/bin/cradle run start attach prefab
-ExecStop=/bin/cradle run stop attach prefab
+ExecStart=/bin/cradle run start attach prefab.default
+ExecStop=/bin/cradle run stop attach prefab.default
 
-==> cradle-box@a.service <==
+==> cradle-box@a.default.service <==
 # Written by cradle.service, which replaces any changes.
 
 [Unit]
-Description=cradle box a
+Description=cradle box a.default
 PartOf=cradle.target
-Wants=cradle.service cradle-network@dev.service
-After=cradle.service cradle-network@dev.service
+Wants=cradle.service cradle-network@dev.default.service
+After=cradle.service cradle-network@dev.default.service
 
 [Service]
 Type=simple
-ExecStart=/bin/cradle run start box a
+ExecStart=/bin/cradle run start box a.default
 KillMode=mixed
-ExecStopPost=/bin/cradle run stop box a
+ExecStopPost=/bin/cradle run stop box a.default
 
 ==> cradle-dns@acme.service <==
 # Written by cradle.service, which replaces any changes.
@@ -301,11 +301,11 @@ RuntimeDirectory=cradle-map/default
 RuntimeDirectoryMode=0700
 NetworkNamespacePath=/run/netns/cradle-rt-default
 
-==> cradle-netns@mullvad.service <==
+==> cradle-netns@mullvad.default.service <==
 # Written by cradle.service, which replaces any changes.
 
 [Unit]
-Description=cradle netns of service mullvad
+Description=cradle netns of service mullvad.default
 PartOf=cradle.target
 Wants=cradle-router@default.service
 After=cradle-router@default.service
@@ -315,14 +315,14 @@ After=cradle.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/bin/cradle run start netns mullvad
-ExecStop=/bin/cradle run stop netns mullvad
+ExecStart=/bin/cradle run start netns mullvad.default
+ExecStop=/bin/cradle run stop netns mullvad.default
 
-==> cradle-netns@nanogpt.service <==
+==> cradle-netns@nanogpt.default.service <==
 # Written by cradle.service, which replaces any changes.
 
 [Unit]
-Description=cradle netns of service nanogpt
+Description=cradle netns of service nanogpt.default
 PartOf=cradle.target
 Wants=cradle-router@default.service
 After=cradle-router@default.service
@@ -332,14 +332,14 @@ After=cradle.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/bin/cradle run start netns nanogpt
-ExecStop=/bin/cradle run stop netns nanogpt
+ExecStart=/bin/cradle run start netns nanogpt.default
+ExecStop=/bin/cradle run stop netns nanogpt.default
 
-==> cradle-netns@prefab.service <==
+==> cradle-netns@prefab.default.service <==
 # Written by cradle.service, which replaces any changes.
 
 [Unit]
-Description=cradle netns of service prefab
+Description=cradle netns of service prefab.default
 PartOf=cradle.target
 Wants=cradle-router@default.service
 After=cradle-router@default.service
@@ -349,45 +349,45 @@ After=cradle.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/bin/cradle run start netns prefab
-ExecStop=/bin/cradle run stop netns prefab
+ExecStart=/bin/cradle run start netns prefab.default
+ExecStop=/bin/cradle run stop netns prefab.default
 
-==> cradle-network@bad.service <==
+==> cradle-network@bad.default.service <==
 # Written by cradle.service, which replaces any changes.
 
 [Unit]
-Description=cradle network bad (invalid, see its status)
+Description=cradle network bad.default (invalid, see its status)
 PartOf=cradle.target
 Wants=cradle.service
 After=cradle.service
 
 [Service]
 Type=oneshot
-ExecStart=/bin/cradle run start network bad
+ExecStart=/bin/cradle run start network bad.default
 
-==> cradle-network@dev.service <==
+==> cradle-network@dev.default.service <==
 # Written by cradle.service, which replaces any changes.
 
 [Unit]
-Description=cradle network dev
+Description=cradle network dev.default
 PartOf=cradle.target
 Wants=cradle-router@default.service
 After=cradle-router@default.service
-Wants=cradle-attach@mullvad.service cradle-attach@nanogpt.service
+Wants=cradle-attach@mullvad.default.service cradle-attach@nanogpt.default.service
 Wants=cradle.service
 After=cradle.service
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/bin/cradle run start network dev
-ExecStop=/bin/cradle run stop network dev
+ExecStart=/bin/cradle run start network dev.default
+ExecStop=/bin/cradle run stop network dev.default
 
-==> cradle-network@lab.service <==
+==> cradle-network@lab.default.service <==
 # Written by cradle.service, which replaces any changes.
 
 [Unit]
-Description=cradle network lab
+Description=cradle network lab.default
 PartOf=cradle.target
 Wants=cradle.service
 After=cradle.service
@@ -395,8 +395,8 @@ After=cradle.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/bin/cradle run start network lab
-ExecStop=/bin/cradle run stop network lab
+ExecStart=/bin/cradle run start network lab.default
+ExecStop=/bin/cradle run stop network lab.default
 
 ==> cradle-network@web.acme.service <==
 # Written by cradle.service, which replaces any changes.
@@ -439,7 +439,7 @@ ExecStop=/bin/cradle run stop router acme
 Description=cradle router of tenant default
 PartOf=cradle.target
 Wants=cradle-map@default.service cradle-egress@default.service cradle-dns@default.service
-Wants=cradle-attach@mullvad.service cradle-attach@nanogpt.service
+Wants=cradle-attach@mullvad.default.service cradle-attach@nanogpt.default.service
 Wants=cradle.service
 After=cradle.service
 
@@ -450,11 +450,11 @@ ExecStart=/bin/cradle run start router default
 ExecReload=/bin/cradle run reload router default
 ExecStop=/bin/cradle run stop router default
 
-==> cradle-service@prefab.service <==
+==> cradle-service@prefab.default.service <==
 # Written by cradle.service, which replaces any changes.
 
 [Unit]
-Description=cradle service prefab
+Description=cradle service prefab.default
 StartLimitIntervalSec=0
 
 [Service]
@@ -482,18 +482,18 @@ MemoryMax=256M
 TasksMax=64
 LoadCredential=file:/etc/50%%/key
 
-==> cradle-service@prefab.service.d/50-cradle.conf <==
+==> cradle-service@prefab.default.service.d/50-cradle.conf <==
 # Written by cradle.service, which replaces any changes.
 
 [Unit]
-BindsTo=cradle-netns@prefab.service
-After=cradle-netns@prefab.service
+BindsTo=cradle-netns@prefab.default.service
+After=cradle-netns@prefab.default.service
 After=cradle-dns@default.service
-Wants=cradle-attach@prefab.service
+Wants=cradle-attach@prefab.default.service
 
 [Service]
-NetworkNamespacePath=/run/netns/cradle-svc-prefab
-BindReadOnlyPaths=/run/cradle-dns/prefab.resolv.conf:/etc/resolv.conf
+NetworkNamespacePath=/run/netns/cradle-svc-prefab.default
+BindReadOnlyPaths=/run/cradle-dns/prefab.default.resolv.conf:/etc/resolv.conf
 InaccessiblePaths=-/run/nscd -/run/systemd/resolve/io.systemd.Resolve
 
 ==> cradle.target <==
@@ -504,45 +504,45 @@ Description=cradle boxes and services
 # Written by cradle.service, which replaces any changes.
 
 [Unit]
-BindsTo=cradle-netns@nanogpt.service
-After=cradle-netns@nanogpt.service
+BindsTo=cradle-netns@nanogpt.default.service
+After=cradle-netns@nanogpt.default.service
 After=cradle-dns@default.service
-Wants=cradle-attach@nanogpt.service
-Wants=cradle-attach@mullvad.service
-After=cradle-attach@mullvad.service
+Wants=cradle-attach@nanogpt.default.service
+Wants=cradle-attach@mullvad.default.service
+After=cradle-attach@mullvad.default.service
 
 [Service]
-NetworkNamespacePath=/run/netns/cradle-svc-nanogpt
-BindReadOnlyPaths=/run/cradle-dns/nanogpt.resolv.conf:/etc/resolv.conf
+NetworkNamespacePath=/run/netns/cradle-svc-nanogpt.default
+BindReadOnlyPaths=/run/cradle-dns/nanogpt.default.resolv.conf:/etc/resolv.conf
 InaccessiblePaths=-/run/nscd -/run/systemd/resolve/io.systemd.Resolve
 
 ==> wg-keepalive.service.d/50-cradle.conf <==
 # Written by cradle.service, which replaces any changes.
 
 [Unit]
-BindsTo=cradle-netns@mullvad.service
-After=cradle-netns@mullvad.service
+BindsTo=cradle-netns@mullvad.default.service
+After=cradle-netns@mullvad.default.service
 After=cradle-dns@default.service
-Wants=cradle-attach@mullvad.service
+Wants=cradle-attach@mullvad.default.service
 
 [Service]
-NetworkNamespacePath=/run/netns/cradle-svc-mullvad
-BindReadOnlyPaths=/run/cradle-dns/mullvad.resolv.conf:/etc/resolv.conf
+NetworkNamespacePath=/run/netns/cradle-svc-mullvad.default
+BindReadOnlyPaths=/run/cradle-dns/mullvad.default.resolv.conf:/etc/resolv.conf
 InaccessiblePaths=-/run/nscd -/run/systemd/resolve/io.systemd.Resolve
 
 ==> wg-setup@mullvad.service.d/50-cradle.conf <==
 # Written by cradle.service, which replaces any changes.
 
 [Unit]
-BindsTo=cradle-netns@mullvad.service
-After=cradle-netns@mullvad.service
+BindsTo=cradle-netns@mullvad.default.service
+After=cradle-netns@mullvad.default.service
 After=cradle-dns@default.service
-Wants=cradle-attach@mullvad.service
+Wants=cradle-attach@mullvad.default.service
 
 [Service]
-NetworkNamespacePath=/run/netns/cradle-svc-mullvad
-BindReadOnlyPaths=/run/cradle-dns/mullvad.resolv.conf:/etc/resolv.conf
+NetworkNamespacePath=/run/netns/cradle-svc-mullvad.default
+BindReadOnlyPaths=/run/cradle-dns/mullvad.default.resolv.conf:/etc/resolv.conf
 InaccessiblePaths=-/run/nscd -/run/systemd/resolve/io.systemd.Resolve
 
-==> cradle.target.wants/cradle-box@a.service -> ../cradle-box@a.service
-==> cradle.target.wants/cradle-network@bad.service -> ../cradle-network@bad.service
+==> cradle.target.wants/cradle-box@a.default.service -> ../cradle-box@a.default.service
+==> cradle.target.wants/cradle-network@bad.default.service -> ../cradle-network@bad.default.service

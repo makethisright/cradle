@@ -44,8 +44,8 @@ A tenant has its own boxes, networks and services. `default` always exists. `cra
 - Tenant names and object names must match `^[a-z][a-z0-9-]{0,30}$`.
 - Names must be unique per kind within a tenant.
 - `Network=` and `Route=` reference objects in the same tenant.
-- Host identifiers use `<name>.<tenant>`, or `<name>` in `default`.
-- Systemd units (`cradle-box@web.acme`), namespaces, nftables tables, disks, leases, CLI arguments, and hostnames (`pi.web.acme.<root domain>`) use this identifier.
+- Host identifiers always use `<name>.<tenant>` (including `<name>.default` in `default`).
+- Systemd units (`cradle-box@web.default`, `cradle-box@web.acme`), namespaces, nftables tables, disks, leases, and hostnames (`pi.web.default.<root domain>`, `pi.web.acme.<root domain>`) use this identifier.
 - Inside a box, the hostname is `<name>`.
 - Address pools are shared across all tenants (**254** networks total).
 

@@ -79,9 +79,9 @@ func TestBox(t *testing.T) {
 		"a.box":       "[Box]\nImage=img\nExec=/bin/app --x\nEnv=B=2\nMemory=2G\nNetwork=lab\n",
 	})
 	zfs := fakeZFS(t, true)
-	seeded(t, r.State, "a", `{"init":["/sbin/init"],"env":["A=1"],"run_as":"app","cwd":"/srv"}`)
+	seeded(t, r.State, "a.default", `{"init":["/sbin/init"],"env":["A=1"],"run_as":"app","cwd":"/srv"}`)
 
-	if err := r.Start(context.Background(), "box", "a"); err != nil {
+	if err := r.Start(context.Background(), "box", "a.default"); err != nil {
 		t.Fatal(err)
 	}
 	m := vm.started
@@ -105,17 +105,17 @@ func TestBox(t *testing.T) {
 		t.Errorf("cpus %d, mem %d", m.CPUs, m.MemMiB)
 	}
 	// The 1 GiB zvol grows to the default 50 GiB DiskSize.
-	if m.Disk != "/dev/zvol/tank/cradle/boxes/a/root" {
+	if m.Disk != "/dev/zvol/tank/cradle/boxes/a.default/root" {
 		t.Errorf("disk %s", m.Disk)
 	}
-	if calls, _ := os.ReadFile(zfs); !strings.Contains(string(calls), "set volsize=53687091200 tank/cradle/boxes/a/root\n") {
+	if calls, _ := os.ReadFile(zfs); !strings.Contains(string(calls), "set volsize=53687091200 tank/cradle/boxes/a.default/root\n") {
 		t.Errorf("zvol not grown: %s", calls)
 	}
 	if f.ran[0] != "ip tuntap add dev crb0-3 mode tap" {
 		t.Errorf("plan ran %q", f.ran)
 	}
 
-	if err := r.Stop("box", "a"); err != nil {
+	if err := r.Stop("box", "a.default"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(m.RunDir); !os.IsNotExist(err) {
@@ -133,7 +133,7 @@ func TestBoxStopWhilePreparing(t *testing.T) {
 	fakeZFS(t, false)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := r.Start(ctx, "box", "a"); err != nil || vm.started != nil {
+	if err := r.Start(ctx, "box", "a.default"); err != nil || vm.started != nil {
 		t.Errorf("got %v, started %v", err, vm.started)
 	}
 }
@@ -156,11 +156,11 @@ func TestBoxDataSize(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(filepath.Dir(zfs), "dumpe2fs"), []byte(dumpe2fs), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		seeded(t, r.State, "a", `{"name":"a","init":["/sbin/init"],"kept_volumes":["/home"]}`)
-		if err := r.Start(context.Background(), "box", "a"); err != nil {
+		seeded(t, r.State, "a.default", `{"name":"a.default","init":["/sbin/init"],"kept_volumes":["/home"]}`)
+		if err := r.Start(context.Background(), "box", "a.default"); err != nil {
 			t.Fatal(err)
 		}
-		if calls, _ := os.ReadFile(zfs); !strings.Contains(string(calls), "set volsize="+tc.want+" tank/cradle/boxes/a/data\n") {
+		if calls, _ := os.ReadFile(zfs); !strings.Contains(string(calls), "set volsize="+tc.want+" tank/cradle/boxes/a.default/data\n") {
 			t.Errorf("%q: data disk not grown to %s: %s", tc.keys, tc.want, calls)
 		}
 	}
@@ -174,12 +174,12 @@ func TestBoxNoImage(t *testing.T) {
 		"a.box":       "[Box]\nNetwork=lab\n",
 	})
 	fakeZFS(t, false)
-	if err := r.Start(context.Background(), "box", "a"); err == nil || !strings.Contains(err.Error(), "Image=") {
+	if err := r.Start(context.Background(), "box", "a.default"); err == nil || !strings.Contains(err.Error(), "Image=") {
 		t.Fatalf("got %v, want a missing Image= error", err)
 	}
-	seeded(t, r.State, "a", `{"init":["/sbin/init"]}`)
+	seeded(t, r.State, "a.default", `{"init":["/sbin/init"]}`)
 	fakeZFS(t, true)
-	if err := r.Start(context.Background(), "box", "a"); err != nil {
+	if err := r.Start(context.Background(), "box", "a.default"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -188,7 +188,7 @@ func TestBoxNoImage(t *testing.T) {
 // that has no name. Neither makes the box touch another's disks.
 func TestBoxCopiedDisk(t *testing.T) {
 	for _, meta := range []string{
-		`{"name":"b","init":["/sbin/init"],"kept_volumes":["/home"]}`,
+		`{"name":"b.default","init":["/sbin/init"],"kept_volumes":["/home"]}`,
 		`{"init":["/sbin/init"],"kept_volumes":["/home"]}`,
 	} {
 		r, _, _ := workloadRunner(t, map[string]string{
@@ -200,12 +200,12 @@ func TestBoxCopiedDisk(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(filepath.Dir(zfs), "dumpe2fs"), []byte(dumpe2fs), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		seeded(t, r.State, "a", meta)
-		if err := r.Start(context.Background(), "box", "a"); err != nil {
+		seeded(t, r.State, "a.default", meta)
+		if err := r.Start(context.Background(), "box", "a.default"); err != nil {
 			t.Fatal(err)
 		}
 		calls, _ := os.ReadFile(zfs)
-		if !strings.Contains(string(calls), " tank/cradle/boxes/a/data\n") || strings.Contains(string(calls), "boxes/b") || strings.Contains(string(calls), "boxes//") {
+		if !strings.Contains(string(calls), " tank/cradle/boxes/a.default/data\n") || strings.Contains(string(calls), "boxes/b.default") || strings.Contains(string(calls), "boxes//") {
 			t.Errorf("%s: %s", meta, calls)
 		}
 	}
@@ -219,7 +219,7 @@ func TestBoxKeepsUnknownDisk(t *testing.T) {
 		"a.box":       "[Box]\nImage=img\nNetwork=lab\n",
 	})
 	zfs := fakeZFS(t, true)
-	if err := r.Start(context.Background(), "box", "a"); err == nil || !strings.Contains(err.Error(), "exists but") {
+	if err := r.Start(context.Background(), "box", "a.default"); err == nil || !strings.Contains(err.Error(), "exists but") {
 		t.Fatalf("got %v, want a refusal", err)
 	}
 	if calls, _ := os.ReadFile(zfs); strings.Contains(string(calls), "destroy") || strings.Contains(string(calls), "create") {

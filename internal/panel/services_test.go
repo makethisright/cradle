@@ -40,7 +40,7 @@ func noService(t *testing.T, body string, code int) {
 	t.Helper()
 	objs, _, h := testPanel(t, admins{"default"})
 	w := post(h, "/services", body)
-	if got := settingsOf(objs, "new"); w.Code != code || got != nil || secretsOf(t, h, "default") != nil {
+	if got := settingsOf(objs, "new.default"); w.Code != code || got != nil || secretsOf(t, h, "default") != nil {
 		t.Errorf("%d %s: %q", w.Code, w.Body, got)
 	}
 }
@@ -50,13 +50,13 @@ func TestAddService(t *testing.T) {
 	if w := post(h, "/services", `{"tenant":"default","name":"new","type":"echo","settings":{"Key":"secret:k","Word":""},"secrets":{"k":"hunter2"},"via":"vpn","networks":["dev"]}`); w.Code != http.StatusOK {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
-	if got, want := settingsOf(objs, "new"), []string{"Type=echo", "Key=secret:k", "Route=default service:vpn"}; !slices.Equal(got, want) {
+	if got, want := settingsOf(objs, "new.default"), []string{"Type=echo", "Key=secret:k", "Route=default service:vpn"}; !slices.Equal(got, want) {
 		t.Errorf("%q", got)
 	}
-	if got := routesOf(t, objs, conf.KindNetwork, "dev"); !slices.Contains(got, "new.cyac.internal service:new") {
+	if got := routesOf(t, objs, conf.KindNetwork, "dev.default"); !slices.Contains(got, "new.cyac.internal service:new") {
 		t.Errorf("%q", got)
 	}
-	if got := secretsOf(t, h, "default"); !slices.Equal(got, []string{"k new"}) {
+	if got := secretsOf(t, h, "default"); !slices.Equal(got, []string{"k.default new.default"}) {
 		t.Errorf("%q", got)
 	}
 
@@ -125,43 +125,43 @@ func TestAddServiceRefused(t *testing.T) {
 			t.Errorf("%s: %d %s", body, w.Code, w.Body)
 		}
 	}
-	if got := secretsOf(t, h, "default"); !slices.Equal(got, []string{"k"}) || settingsOf(objs, "new") != nil {
+	if got := secretsOf(t, h, "default"); !slices.Equal(got, []string{"k.default"}) || settingsOf(objs, "new.default") != nil {
 		t.Errorf("%q", got)
 	}
 }
 
 func TestChangeService(t *testing.T) {
 	objs, _, h := testPanel(t, admins{"default"})
-	routes := core.Change{AddRules: []core.Rule{{From: core.Ref{Kind: conf.KindService, Name: "api"}, Name: "up.com", To: core.Ref{Kind: conf.KindService, Name: "direct"}}}}
+	routes := core.Change{AddRules: []core.Rule{{From: core.Ref{Kind: conf.KindService, Name: "api.default"}, Name: "up.com", To: core.Ref{Kind: conf.KindService, Name: "direct.default"}}}}
 	must(objs.Apply(routes))
 	for _, c := range []struct {
 		path, body string
 		code       int
 	}{
-		{"/services/api", `{"settings":{"Key":"secret:k","Word":"a"},"secrets":{"k":"x"}}`, 200},
-		{"/services/api", `{"settings":{"Key":"/etc/shadow"}}`, 400},
-		{"/services/api", `{"settings":{"Key":"secret:l","Word":"a\nb"},"secrets":{"l":"x"}}`, 400},
-		{"/services/api", `{"settings":{"Route":"default service:direct"}}`, 400},
-		{"/services/vpn", `{"settings":{}}`, 400},
-		{"/services/nope", `{"settings":{}}`, 400},
+		{"/services/api.default", `{"settings":{"Key":"secret:k","Word":"a"},"secrets":{"k":"x"}}`, 200},
+		{"/services/api.default", `{"settings":{"Key":"/etc/shadow"}}`, 400},
+		{"/services/api.default", `{"settings":{"Key":"secret:l","Word":"a\nb"},"secrets":{"l":"x"}}`, 400},
+		{"/services/api.default", `{"settings":{"Route":"default service:direct"}}`, 400},
+		{"/services/vpn.default", `{"settings":{}}`, 400},
+		{"/services/nope.default", `{"settings":{}}`, 400},
 		{"/services/api.acme", `{"settings":{}}`, 404},
-		{"/services/vpn/remove", "", 400},
-		{"/services/api/remove", "", 400}, // dev has routes to it
+		{"/services/vpn.default/remove", "", 400},
+		{"/services/api.default/remove", "", 400}, // dev has routes to it
 		{"/services/api.acme/remove", "", 404},
 	} {
 		if w := post(h, c.path, c.body); w.Code != c.code {
 			t.Errorf("%s %s: %d %s", c.path, c.body, w.Code, w.Body)
 		}
 	}
-	if got := settingsOf(objs, "api"); !slices.Equal(got, []string{"Type=echo", "Route=up.com service:direct", "Key=secret:k", "Word=a"}) {
+	if got := settingsOf(objs, "api.default"); !slices.Equal(got, []string{"Type=echo", "Route=up.com service:direct", "Key=secret:k", "Word=a"}) {
 		t.Errorf("%q", got)
 	}
-	if got := secretsOf(t, h, "default"); !slices.Equal(got, []string{"k api"}) {
+	if got := secretsOf(t, h, "default"); !slices.Equal(got, []string{"k.default api.default"}) {
 		t.Errorf("%q", got)
 	}
 
-	post(h, "/routes", `{"from":"network:dev","changes":[{"name":"b.com","was":"api"},{"name":"api.cyac.internal","was":"api"}]}`)
-	if w := post(h, "/services/api/remove", ""); w.Code != http.StatusOK || settingsOf(objs, "api") != nil {
+	post(h, "/routes", `{"from":"network:dev.default","changes":[{"name":"b.com","was":"api"},{"name":"api.cyac.internal","was":"api"}]}`)
+	if w := post(h, "/services/api.default/remove", ""); w.Code != http.StatusOK || settingsOf(objs, "api.default") != nil {
 		t.Errorf("%d %s", w.Code, w.Body)
 	}
 }
@@ -169,8 +169,8 @@ func TestChangeService(t *testing.T) {
 // A service with a file of the host is only shown.
 func TestServiceWithPath(t *testing.T) {
 	objs, _, h := testPanel(t, admins{"default"})
-	must(objs.Apply(core.Change{Put: []conf.Object{{Kind: conf.KindService, Name: "path", Settings: []conf.Setting{{Key: "Type", Value: "echo"}, {Key: "Key", Value: "/run/key"}}}}}))
-	for _, path := range []string{"/services/path", "/services/path/remove"} {
+	must(objs.Apply(core.Change{Put: []conf.Object{{Kind: conf.KindService, Name: "path.default", Settings: []conf.Setting{{Key: "Type", Value: "echo"}, {Key: "Key", Value: "/run/key"}}}}}))
+	for _, path := range []string{"/services/path.default", "/services/path.default/remove"} {
 		if w := post(h, path, `{"settings":{"Key":""}}`); w.Code != 400 || !strings.Contains(w.Body.String(), "only cradle") {
 			t.Errorf("%s: %d %s", path, w.Code, w.Body)
 		}
@@ -204,15 +204,15 @@ func TestSecrets(t *testing.T) {
 		path, body string
 		code       int
 	}{
-		{"/secrets/k", `{"value":"hunter2"}`, 400}, // there is none
+		{"/secrets/k.default", `{"value":"hunter2"}`, 400}, // there is none
 		{"/secrets", `{"tenant":"default","name":"k","value":"hunter2"}`, 200},
 		{"/secrets", `{"tenant":"default","name":"k","value":"hunter2"}`, 400}, // there is one
-		{"/services/api", `{"settings":{"Key":"secret:k"}}`, 200},
-		{"/secrets/k", `{"value":"hunter2"}`, 200},
-		{"/secrets/k/remove", "", 400}, // api uses it
+		{"/services/api.default", `{"settings":{"Key":"secret:k"}}`, 200},
+		{"/secrets/k.default", `{"value":"hunter2"}`, 200},
+		{"/secrets/k.default/remove", "", 400}, // api uses it
 		{"/secrets", `{"tenant":"default","name":"l","value":"hunter2"}`, 200},
-		{"/secrets/l/remove", "", 200},
-		{"/secrets/l/remove", "", 400},
+		{"/secrets/l.default/remove", "", 200},
+		{"/secrets/l.default/remove", "", 400},
 		{"/secrets", `{"tenant":"default","name":"l.acme","value":"hunter2"}`, 400},
 		{"/secrets", `{"tenant":"acme","name":"l","value":"hunter2"}`, 404},
 		{"/secrets/k.acme", `{"value":"hunter2"}`, 404},
@@ -225,7 +225,7 @@ func TestSecrets(t *testing.T) {
 		}
 		answers.Write(w.Body.Bytes())
 	}
-	if want := []string{"try-restart --no-block cradle-service@api.service"}; !slices.Equal(systemctl, want) {
+	if want := []string{"try-restart --no-block cradle-service@api.default.service"}; !slices.Equal(systemctl, want) {
 		t.Errorf("%q", systemctl)
 	}
 	answers.WriteString(get(h, "/graph").Body.String())
@@ -239,7 +239,7 @@ func TestServiceNotApplied(t *testing.T) {
 	objs, _, h := testPanel(t, admins{"default"})
 	objs.Observe(core.Observer{Changed: func(*core.Event) error { return errors.New("boom") }})
 	w := post(h, "/services", `{"tenant":"default","name":"new","type":"echo","settings":{"Key":"secret:k"},"secrets":{"k":"x"},"via":"direct"}`)
-	if got := secretsOf(t, h, "default"); w.Code != 500 || !slices.Equal(got, []string{"k new"}) {
+	if got := secretsOf(t, h, "default"); w.Code != 500 || !slices.Equal(got, []string{"k.default new.default"}) {
 		t.Errorf("%d %s: %q", w.Code, w.Body, got)
 	}
 }
@@ -276,7 +276,7 @@ func TestWireGuardService(t *testing.T) {
 			if w := post(h, "/services", wgBody(extra)); w.Code != 400 {
 				t.Errorf("%d %s", w.Code, w.Body)
 			}
-			if got := settingsOf(objs, "mullvad"); got != nil || secretsOf(t, h, "default") != nil {
+			if got := settingsOf(objs, "mullvad.default"); got != nil || secretsOf(t, h, "default") != nil {
 				t.Errorf("left state behind: settings=%q secrets=%q", got, secretsOf(t, h, "default"))
 			}
 		})
@@ -291,21 +291,21 @@ func TestWireGuardService(t *testing.T) {
 	if w := post(h, "/services", wgBody(map[string]any{"networks": []string{"dev"}, "replace": true})); w.Code != http.StatusOK {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
-	if got, want := settingsOf(objs, "mullvad"), []string{"Type=wireguard", "ConfigFile=secret:mullvad", "DNS=10.64.0.1", "Route=default service:direct"}; !slices.Equal(got, want) {
+	if got, want := settingsOf(objs, "mullvad.default"), []string{"Type=wireguard", "ConfigFile=secret:mullvad", "DNS=10.64.0.1", "Route=default service:direct"}; !slices.Equal(got, want) {
 		t.Errorf("settings = %q, want %q", got, want)
 	}
-	if got := routesOf(t, objs, conf.KindNetwork, "dev"); !slices.Contains(got, "default service:mullvad") || slices.Contains(got, "default service:vpn") {
+	if got := routesOf(t, objs, conf.KindNetwork, "dev.default"); !slices.Contains(got, "default service:mullvad") || slices.Contains(got, "default service:vpn") {
 		t.Errorf("dev routes = %q", got)
 	}
-	if got := secretsOf(t, h, "default"); !slices.Equal(got, []string{"mullvad mullvad"}) {
+	if got := secretsOf(t, h, "default"); !slices.Equal(got, []string{"mullvad.default mullvad.default"}) {
 		t.Errorf("secrets = %q", got)
 	}
 
 	// Graph exposes it as an editable exit service with Route="default".
 	g := graphOf(t, h, "default")
-	i := slices.IndexFunc(g.Nodes, func(n *Node) bool { return n.ID == "service:mullvad" })
+	i := slices.IndexFunc(g.Nodes, func(n *Node) bool { return n.ID == "service:mullvad.default" })
 	if i < 0 {
-		t.Fatal("missing service:mullvad in graph")
+		t.Fatal("missing service:mullvad.default in graph")
 	}
 	n := g.Nodes[i]
 	if n.Route != conf.DefaultRoute || n.Detail != "wireguard" || !slices.Contains(n.Actions, actionEdit) || !slices.Contains(n.Actions, actionRemove) {
@@ -316,23 +316,23 @@ func TestWireGuardService(t *testing.T) {
 	if w := post(h, "/services", `{"tenant":"default","name":"prox","type":"echo","settings":{"Key":"secret:k"},"secrets":{"k":"x"},"via":"mullvad"}`); w.Code != http.StatusOK {
 		t.Fatalf("via wireguard: %d %s", w.Code, w.Body)
 	}
-	if got := routesOf(t, objs, conf.KindService, "prox"); !slices.Equal(got, []string{"default service:mullvad"}) {
+	if got := routesOf(t, objs, conf.KindService, "prox.default"); !slices.Equal(got, []string{"default service:mullvad"}) {
 		t.Errorf("prox routes = %q", got)
 	}
 
 	// Replacing the secret rejects invalid wg-quick config and accepts a valid one.
-	if w := post(h, "/secrets/mullvad", `{"value":"not a wg config"}`); w.Code != 400 {
+	if w := post(h, "/secrets/mullvad.default", `{"value":"not a wg config"}`); w.Code != 400 {
 		t.Errorf("invalid replace: %d %s", w.Code, w.Body)
 	}
-	if w := post(h, "/secrets/mullvad", string(must(json.Marshal(map[string]string{"value": validWG})))); w.Code != http.StatusOK {
+	if w := post(h, "/secrets/mullvad.default", string(must(json.Marshal(map[string]string{"value": validWG})))); w.Code != http.StatusOK {
 		t.Errorf("valid replace: %d %s", w.Code, w.Body)
 	}
 
 	// Editing DNS works and clearing it removes DNS=.
-	if w := post(h, "/services/mullvad", `{"settings":{"ConfigFile":"secret:mullvad","DNS":""}}`); w.Code != http.StatusOK {
+	if w := post(h, "/services/mullvad.default", `{"settings":{"ConfigFile":"secret:mullvad","DNS":""}}`); w.Code != http.StatusOK {
 		t.Fatalf("edit DNS: %d %s", w.Code, w.Body)
 	}
-	if got, want := settingsOf(objs, "mullvad"), []string{"Type=wireguard", "ConfigFile=secret:mullvad", "Route=default service:direct"}; !slices.Equal(got, want) {
+	if got, want := settingsOf(objs, "mullvad.default"), []string{"Type=wireguard", "ConfigFile=secret:mullvad", "Route=default service:direct"}; !slices.Equal(got, want) {
 		t.Errorf("after edit = %q, want %q", got, want)
 	}
 
@@ -345,13 +345,13 @@ func TestWireGuardService(t *testing.T) {
 	}
 
 	// Removing mullvad once nothing routes to it succeeds.
-	if w := post(h, "/services/prox/remove", ""); w.Code != http.StatusOK {
+	if w := post(h, "/services/prox.default/remove", ""); w.Code != http.StatusOK {
 		t.Fatalf("remove prox: %d %s", w.Code, w.Body)
 	}
-	if w := post(h, "/routes", `{"from":"network:dev","changes":[{"name":"default","was":"mullvad","to":"direct"}]}`); w.Code != http.StatusOK {
+	if w := post(h, "/routes", `{"from":"network:dev.default","changes":[{"name":"default","was":"mullvad","to":"direct"}]}`); w.Code != http.StatusOK {
 		t.Fatalf("move default: %d %s", w.Code, w.Body)
 	}
-	if w := post(h, "/services/mullvad/remove", ""); w.Code != http.StatusOK || settingsOf(objs, "mullvad") != nil {
+	if w := post(h, "/services/mullvad.default/remove", ""); w.Code != http.StatusOK || settingsOf(objs, "mullvad.default") != nil {
 		t.Errorf("remove mullvad: %d %s", w.Code, w.Body)
 	}
 }

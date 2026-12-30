@@ -46,7 +46,7 @@ func mcpBoxes(t *testing.T) (*daemon, *listenRuntime) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	rt := &listenRuntime{dir: dir, up: map[string]bool{"a": true, "b": true}}
+	rt := &listenRuntime{dir: dir, up: map[string]bool{"a.default": true, "b.default": true}}
 	d.run.Runtime = rt
 	d.sync()
 	t.Cleanup(func() {
@@ -93,7 +93,7 @@ func tool[T any](t *testing.T, cs *sdk.ClientSession, name string, args any) (ou
 
 func TestMCP(t *testing.T) {
 	d, rt := mcpBoxes(t)
-	a, b := connect(t, rt, "a"), connect(t, rt, "b")
+	a, b := connect(t, rt, "a.default"), connect(t, rt, "b.default")
 
 	list, failed := tool[accessResult](t, a, "list_access", nil)
 	if failed != "" || list.Network != "dev" || len(list.Routes) != 1 || list.Routes[0] != (routeTo{"known.com", "direct"}) || strings.Join(list.Services, " ") != "api direct vpn" {
@@ -135,9 +135,9 @@ func TestMCP(t *testing.T) {
 func TestMCPLimits(t *testing.T) {
 	_, rt := mcpBoxes(t)
 	for range mcpSessions {
-		connect(t, rt, "a")
+		connect(t, rt, "a.default")
 	}
-	c, err := net.Dial("unix", rt.path("a", 53))
+	c, err := net.Dial("unix", rt.path("a.default", 53))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +146,7 @@ func TestMCPLimits(t *testing.T) {
 	if n, err := c.Read(make([]byte, 1)); err == nil || os.IsTimeout(err) {
 		t.Errorf("one more session: read %d, %v", n, err)
 	}
-	connect(t, rt, "b") // has its own limit
+	connect(t, rt, "b.default") // has its own limit
 }
 
 // The servers follow the boxes: one that stopped or is gone has none, and
@@ -160,21 +160,21 @@ func TestSync(t *testing.T) {
 		}
 		return err == nil
 	}
-	if !answers("a") || !answers("b") {
+	if !answers("a.default") || !answers("b.default") {
 		t.Fatal("a running box has no server")
 	}
-	kept := d.servers["b"]
-	os.Remove(rt.path("a", 53)) // as the box's run directory goes
-	rt.up["a"] = false
-	if d.sync(); answers("a") || d.servers["a"] != nil || d.servers["b"] != kept {
+	kept := d.servers["b.default"]
+	os.Remove(rt.path("a.default", 53)) // as the box's run directory goes
+	rt.up["a.default"] = false
+	if d.sync(); answers("a.default") || d.servers["a.default"] != nil || d.servers["b.default"] != kept {
 		t.Errorf("servers %v", d.servers)
 	}
-	rt.up["a"] = true
-	if d.sync(); !answers("a") {
+	rt.up["a.default"] = true
+	if d.sync(); !answers("a.default") {
 		t.Error("a restarted box has no server")
 	}
-	d.change(core.Change{Remove: []conf.Key{{Kind: conf.KindBox, Name: "b"}}})
-	if d.sync(); answers("b") {
+	d.change(core.Change{Remove: []conf.Key{{Kind: conf.KindBox, Name: "b.default"}}})
+	if d.sync(); answers("b.default") {
 		t.Error("a removed box has a server")
 	}
 }

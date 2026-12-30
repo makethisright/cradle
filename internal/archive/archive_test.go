@@ -72,7 +72,7 @@ func TestNotAnExport(t *testing.T) {
 // rather than cut short.
 func TestReadFileTooLong(t *testing.T) {
 	var buf bytes.Buffer
-	w, _ := NewWriter(&buf, Manifest{Name: "a", Snapshot: "s"})
+	w, _ := NewWriter(&buf, Manifest{Name: "a.default", Snapshot: "s"})
 	w.Stream("box.ini", bytes.NewReader(make([]byte, maxFile+1)))
 	w.Close()
 	r, err := NewReader(&buf)

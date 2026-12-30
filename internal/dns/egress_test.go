@@ -91,8 +91,8 @@ func TestReport(t *testing.T) {
 		return m.RCode
 	}
 	r := newRouterServer(t)
-	r.answers["direct Example.com."] = "1.0.0.1"
-	r.answers["direct example.com."] = "1.0.0.1"
+	r.answers["direct.default Example.com."] = "1.0.0.1"
+	r.answers["direct.default example.com."] = "1.0.0.1"
 	var got []Lookup
 	var fail error
 	r.Resolved = func(l Lookup) error { got = append(got, l); return fail }
@@ -135,8 +135,8 @@ func TestReport(t *testing.T) {
 
 	// A service's lookups aren't reported.
 	got = nil
-	r.answers["mullvad example.com."] = "1.0.0.1"
-	service := r.zone.Clients[slices.IndexFunc(r.zone.Clients, func(c Client) bool { return c.Default == "mullvad" })].From.Addr()
+	r.answers["mullvad.default example.com."] = "1.0.0.1"
+	service := r.zone.Clients[slices.IndexFunc(r.zone.Clients, func(c Client) bool { return c.Default == "mullvad.default" })].From.Addr()
 	if rcode := ask(r, service, "example.com."); rcode != dnsmessage.RCodeSuccess || len(got) > 0 {
 		t.Errorf("service: got %v, reported %v", rcode, got)
 	}

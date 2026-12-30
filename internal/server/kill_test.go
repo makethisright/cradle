@@ -27,15 +27,15 @@ func TestKill(t *testing.T) {
 	f := fakeSystemctl(s)
 	rt.kill = func() { f.calls = append(f.calls, "kill") }
 
-	if code := call(t, handler(s), "POST", "/v1/boxes/a/kill", nil, nil); code/100 != 2 {
+	if code := call(t, handler(s), "POST", "/v1/boxes/a.default/kill", nil, nil); code/100 != 2 {
 		t.Errorf("status %d", code)
 	}
 	// systemctl stop alone would wait for the guest to shut down.
-	want := []string{"kill", "stop cradle-box@a.service"}
+	want := []string{"kill", "stop cradle-box@a.default.service"}
 	if !slices.Equal(f.calls, want) {
 		t.Errorf("calls %q, want %q", f.calls, want)
 	}
-	if code := call(t, handler(s), "POST", "/v1/boxes/a/kill", nil, nil); code != http.StatusBadRequest {
+	if code := call(t, handler(s), "POST", "/v1/boxes/a.default/kill", nil, nil); code != http.StatusBadRequest {
 		t.Errorf("a stopped box: status %d, want %d", code, http.StatusBadRequest)
 	}
 	if !slices.Equal(f.calls, want) {

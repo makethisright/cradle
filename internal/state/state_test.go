@@ -48,11 +48,11 @@ func remove(kind, name string) core.Change {
 }
 
 var objs = []conf.Object{
-	{Kind: conf.KindNetwork, Name: "dev", Settings: []conf.Setting{{Key: "Route", Value: "default service:direct"}}},
-	{Kind: conf.KindBox, Name: "web", Settings: []conf.Setting{
+	{Kind: conf.KindNetwork, Name: "dev.default", Settings: []conf.Setting{{Key: "Route", Value: "default service:direct"}}},
+	{Kind: conf.KindBox, Name: "web.default", Settings: []conf.Setting{
 		{Key: "Image", Value: "i"}, {Key: "Env", Value: "A=1"}, {Key: "Env", Value: "B=2"}, {Key: "Network", Value: "dev"},
 	}},
-	{Kind: conf.KindBox, Name: "bad", Settings: []conf.Setting{{Key: "Network", Value: "gone"}}},
+	{Kind: conf.KindBox, Name: "bad.default", Settings: []conf.Setting{{Key: "Network", Value: "gone"}}},
 	{Kind: conf.KindNetwork, Name: "dev.acme"},
 }
 
@@ -110,33 +110,33 @@ func TestChange(t *testing.T) {
 	}
 	dev := conf.Setting{Key: "Network", Value: "dev"}
 
-	ev := change(t, s, add(conf.KindBox, "new", dev))
-	if ev.Before.Config.Boxes["new"] != nil || ev.After.Config.Boxes["new"].Address.String() != "10.44.0.4" {
-		t.Errorf("new box: %+v", ev.After.Config.Boxes["new"])
+	ev := change(t, s, add(conf.KindBox, "new.default", dev))
+	if ev.Before.Config.Boxes["new.default"] != nil || ev.After.Config.Boxes["new.default"].Address.String() != "10.44.1.4" {
+		t.Errorf("new box: %+v", ev.After.Config.Boxes["new.default"])
 	}
 	before := load(t, s)
 	if !reflect.DeepEqual(before, ev.After) {
 		t.Errorf("Change returned %+v, but saved %+v", ev.After, before)
 	}
-	stale := add(conf.KindBox, "late", dev)
+	stale := add(conf.KindBox, "late.default", dev)
 	stale.Version = ev.Before.Version
 	for name, tc := range map[string]struct {
 		c    core.Change
 		want string
 	}{
 		"no tenant":  {add(conf.KindNetwork, "dev.nope"), `no tenant "nope"`},
-		"invalid":    {add(conf.KindBox, "x"), "box x: needs Network="},
-		"unknown":    {add("router", "x"), "unknown kind"},
+		"invalid":    {add(conf.KindBox, "x.default"), "box x.default: needs Network="},
+		"unknown":    {add("router", "x.default"), "unknown kind"},
 		"bad name":   {add(conf.KindBox, "../x", dev), "invalid name"},
-		"no object":  {remove(conf.KindBox, "nope"), "no box nope"},
-		"dependency": {remove(conf.KindNetwork, "dev"), "this would break box new: network dev: not usable"},
+		"no object":  {remove(conf.KindBox, "nope.default"), "no box nope.default"},
+		"dependency": {remove(conf.KindNetwork, "dev.default"), "this would break box new.default: network dev.default: not usable"},
 		"stale":      {stale, core.ErrChanged.Error()},
 	} {
 		if _, err := s.Change(none, tc.c); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v, want %q", name, err, tc.want)
 		}
 	}
-	if ev, err := s.Check(none, add(conf.KindBox, "late", dev)); err != nil || ev.After.Config.Boxes["late"] == nil {
+	if ev, err := s.Check(none, add(conf.KindBox, "late.default", dev)); err != nil || ev.After.Config.Boxes["late.default"] == nil {
 		t.Errorf("check: %+v, %v", ev, err)
 	}
 	if after := load(t, s); !reflect.DeepEqual(before, after) {
@@ -144,15 +144,15 @@ func TestChange(t *testing.T) {
 	}
 
 	// An object that was invalid before can be repaired and removed.
-	change(t, s, with(t, s, conf.KindBox, "bad", "Network", "dev"))
-	running := func(kind, name string) bool { return name == "web" }
-	if _, err := s.Change(running, remove(conf.KindBox, "web")); err != nil {
+	change(t, s, with(t, s, conf.KindBox, "bad.default", "Network", "dev"))
+	running := func(kind, name string) bool { return name == "web.default" }
+	if _, err := s.Change(running, remove(conf.KindBox, "web.default")); err != nil {
 		t.Fatal(err)
 	}
 	owns := func() bool {
 		var n int
 		if err := s.Tx(func(tx *sql.Tx) error {
-			return tx.QueryRow(`SELECT COUNT(*) FROM leases WHERE owner = 'box/web'`).Scan(&n)
+			return tx.QueryRow(`SELECT COUNT(*) FROM leases WHERE owner = 'box/web.default'`).Scan(&n)
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -183,12 +183,12 @@ func TestTenants(t *testing.T) {
 }
 
 func TestRules(t *testing.T) {
-	s := open(t, append(slices.Clone(objs), conf.Object{Kind: conf.KindService, Name: "vpn", Settings: []conf.Setting{{Key: "Driver", Value: "wireguard"}}}))
+	s := open(t, append(slices.Clone(objs), conf.Object{Kind: conf.KindService, Name: "vpn.default", Settings: []conf.Setting{{Key: "Driver", Value: "wireguard"}}}))
 	route := func(name, service string) core.Rule {
-		return core.Rule{From: core.Ref{Kind: conf.KindNetwork, Name: "dev"}, Name: name, To: core.Ref{Kind: conf.KindService, Name: service}}
+		return core.Rule{From: core.Ref{Kind: conf.KindNetwork, Name: "dev.default"}, Name: name, To: core.Ref{Kind: conf.KindService, Name: service}}
 	}
-	web := func(port int) core.Rule { return core.Expose("local", "web", "web", port, false) }
-	direct := route(conf.DefaultRoute, "direct")
+	web := func(port int) core.Rule { return core.Expose("local", "web.default", "web", port, false) }
+	direct := route(conf.DefaultRoute, "direct.default")
 
 	for _, tc := range []struct {
 		name        string
@@ -196,16 +196,16 @@ func TestRules(t *testing.T) {
 		err         string
 		want        []core.Rule
 	}{
-		{"add", []core.Rule{web(80), route("a.com", "direct")}, nil, "", []core.Rule{direct, route("a.com", "direct"), web(80)}},
-		{"add again", []core.Rule{web(80), direct}, nil, "", []core.Rule{direct, route("a.com", "direct"), web(80)}},
+		{"add", []core.Rule{web(80), route("a.com", "direct.default")}, nil, "", []core.Rule{direct, route("a.com", "direct.default"), web(80)}},
+		{"add again", []core.Rule{web(80), direct}, nil, "", []core.Rule{direct, route("a.com", "direct.default"), web(80)}},
 		{"another port", []core.Rule{web(81)}, nil, "already has a rule for web", nil},
-		{"another service", []core.Rule{route("a.com", "vpn")}, nil, "already has a rule for a.com, to service:direct", nil},
-		{"another spelling", []core.Rule{route("A.com", "vpn")}, nil, "can't have a rule", nil},
-		{"no box", []core.Rule{core.Expose("local", "nope", "web", 80, false)}, nil, `no box "nope"`, nil},
+		{"another service", []core.Rule{route("a.com", "vpn.default")}, nil, "already has a rule for a.com, to service:direct.default", nil},
+		{"another spelling", []core.Rule{route("A.com", "vpn.default")}, nil, "can't have a rule", nil},
+		{"no box", []core.Rule{core.Expose("local", "nope.default", "web", 80, false)}, nil, `no box "nope.default"`, nil},
 		{"no port", []core.Rule{web(0)}, []core.Rule{web(80)}, "need a port", nil},
-		{"no service", []core.Rule{route("b.com", "nope")}, nil, "nope", nil},
-		{"replace", []core.Rule{web(81)}, []core.Rule{web(80), route("a.com", "direct")}, "", []core.Rule{direct, web(81)}},
-		{"remove what isn't there", nil, []core.Rule{web(80), route("a.com", "vpn")}, "", []core.Rule{direct, web(81)}},
+		{"no service", []core.Rule{route("b.com", "nope.default")}, nil, "nope.default", nil},
+		{"replace", []core.Rule{web(81)}, []core.Rule{web(80), route("a.com", "direct.default")}, "", []core.Rule{direct, web(81)}},
+		{"remove what isn't there", nil, []core.Rule{web(80), route("a.com", "vpn.default")}, "", []core.Rule{direct, web(81)}},
 	} {
 		_, err := s.Change(none, core.Change{AddRules: tc.add, RemoveRules: tc.remove})
 		if tc.err != "" {
@@ -219,7 +219,7 @@ func TestRules(t *testing.T) {
 		}
 	}
 
-	if ev := change(t, s, remove(conf.KindBox, "web")); !slices.Equal(ev.After.Rules, []core.Rule{direct}) || !reflect.DeepEqual(ev.After, load(t, s)) {
+	if ev := change(t, s, remove(conf.KindBox, "web.default")); !slices.Equal(ev.After.Rules, []core.Rule{direct}) || !reflect.DeepEqual(ev.After, load(t, s)) {
 		t.Errorf("after removing the box: %+v", ev.After.Rules)
 	}
 }

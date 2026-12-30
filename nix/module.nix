@@ -502,6 +502,11 @@ in
         serviceConfig = {
           # Up once the units of the boxes, networks and services are written.
           Type = "notify";
+          ExecStartPre = lib.escapeShellArgs [
+            "${cfg.package}/bin/cradle-migrate"
+            "--dataset"
+            cfg.dataset
+          ];
           ExecStart = lib.escapeShellArgs (
             [
               (lib.getExe cfg.package)

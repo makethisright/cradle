@@ -14,7 +14,7 @@ import (
 type DB struct{ db *sql.DB }
 
 // Open opens the database at path, or makes it (root's, 0600) with schema. It
-// refuses one of another version: databases aren't migrated.
+// refuses one of another version: databases are migrated by cradle-migrate.
 func Open(path string, version int, schema string) (*DB, error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {

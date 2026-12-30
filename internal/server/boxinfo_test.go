@@ -24,7 +24,7 @@ type fakeFileRuntime struct {
 	writeErr error
 }
 
-func (*fakeFileRuntime) Running(m *driver.Machine) bool { return m.Name == "a" }
+func (*fakeFileRuntime) Running(m *driver.Machine) bool { return m.Name == "a.default" }
 func (r *fakeFileRuntime) WriteFile(_ *driver.Machine, path string, mode, dirMode os.FileMode, data []byte) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -47,8 +47,8 @@ func (r *fakeFileRuntime) RemoveFile(_ *driver.Machine, path string) error {
 func TestSyncBoxFiles(t *testing.T) {
 	rt := &fakeFileRuntime{}
 	s := startFakeBox(t, rt)
-	writeImageRecord(t, s, "a", box.Record{Name: "a", Defaults: box.Defaults{Credentials: []string{"api-key"}}})
-	sc := credential.Scope{Tenant: conf.DefaultTenant, Box: "a"}
+	writeImageRecord(t, s, "a.default", box.Record{Name: "a.default", Defaults: box.Defaults{Credentials: []string{"api-key"}}})
+	sc := credential.Scope{Tenant: conf.DefaultTenant, Box: "a.default"}
 	setCred := func(v string) {
 		t.Helper()
 		if err := credentials(s).Set(sc, "api-key", []byte(v)); err != nil {
@@ -62,7 +62,7 @@ func TestSyncBoxFiles(t *testing.T) {
 		}
 	}
 	setCred("secret-value")
-	s.Boxes.Report("a", api.State{Phase: api.Running})
+	s.Boxes.Report("a.default", api.State{Phase: api.Running})
 
 	// Unacknowledged first write: removing credential still sends RemoveFile.
 	rt.writeErr = errors.New("timeout")

@@ -67,7 +67,7 @@ func newDaemon(t *testing.T, endpoints ...string) *daemon {
 		t.Fatal(err)
 	}
 	d.Routes(d.api, http.NewServeMux())
-	d.change(core.Change{Put: []conf.Object{{Kind: conf.KindNetwork, Name: "dev"}, testBox("a"), testBox("b")}})
+	d.change(core.Change{Put: []conf.Object{{Kind: conf.KindNetwork, Name: "dev.default"}, testBox("a.default"), testBox("b.default")}})
 	return d
 }
 
@@ -119,10 +119,10 @@ func (d *daemon) must(method, path string, in, out any) {
 	}
 }
 
-// expose exposes ports of box a.
+// expose exposes ports of box a.default.
 func (d *daemon) expose(req api.Expose) (e api.Exposed) {
 	d.t.Helper()
-	d.must("PUT", "/v1/boxes/a/route", req, &e)
+	d.must("PUT", "/v1/boxes/a.default/route", req, &e)
 	return e
 }
 
@@ -181,39 +181,39 @@ func TestOptions(t *testing.T) {
 func TestTokens(t *testing.T) {
 	d := newDaemon(t, "local=https://x.test")
 	ports := api.Expose{Ports: map[string]int{"web": 80, "api": 3000}}
-	d.must("PUT", "/v1/boxes/b/route", api.Expose{Ports: map[string]int{"web": 80}}, nil)
-	if e := d.expose(ports); e.Hosts["web.a.x.test"] != (api.Host{URL: "https://web.a.x.test", Port: 80, Endpoint: "local"}) {
+	d.must("PUT", "/v1/boxes/b.default/route", api.Expose{Ports: map[string]int{"web": 80}}, nil)
+	if e := d.expose(ports); e.Hosts["web.a.default.x.test"] != (api.Host{URL: "https://web.a.default.x.test", Port: 80, Endpoint: "local"}) {
 		t.Errorf("expose without tokens: %+v", e)
 	}
 
 	in := time.Now().Add(time.Hour)
-	port := d.token(api.Allow{Box: "a", Port: "web", Expires: in})
+	port := d.token(api.Allow{Box: "a.default", Port: "web", Expires: in})
 	var box api.Token
-	d.must("POST", "/v1/tokens", api.NewToken{Note: "phone", Allow: api.Allow{Box: "a"}}, &box)
+	d.must("POST", "/v1/tokens", api.NewToken{Note: "phone", Allow: api.Allow{Box: "a.default"}}, &box)
 	tenant := d.token(api.Allow{Tenant: "default"})
-	if !strings.HasPrefix(port.Secret, "cradle_") || port.Login != "https://x.test/__cradle/login/token/?next=%2F&to=web.a.x.test&token="+port.Secret ||
-		!slices.Equal(port.Hosts, []string{"https://web.a.x.test"}) || !port.Expires.Equal(in.Truncate(time.Second)) {
+	if !strings.HasPrefix(port.Secret, "cradle_") || port.Login != "https://x.test/__cradle/login/token/?next=%2F&to=web.a.default.x.test&token="+port.Secret ||
+		!slices.Equal(port.Hosts, []string{"https://web.a.default.x.test"}) || !port.Expires.Equal(in.Truncate(time.Second)) {
 		t.Errorf("port token %+v", port)
 	}
 	if g := port.Grants; len(g) != 1 || g[0].To != "token:"+itoa(port.ID) || g[0].Port != "web" || !g[0].Expires.Equal(port.Expires) {
 		t.Errorf("port token's grants %+v", g)
 	}
-	if box.Login != "https://x.test/__cradle/login/token/?next=%2F&token="+box.Secret || !slices.Equal(box.Hosts, []string{"https://api.a.x.test", "https://web.a.x.test"}) || box.Note != "phone" {
+	if box.Login != "https://x.test/__cradle/login/token/?next=%2F&token="+box.Secret || !slices.Equal(box.Hosts, []string{"https://api.a.default.x.test", "https://web.a.default.x.test"}) || box.Note != "phone" {
 		t.Errorf("box token %+v", box)
 	}
 	if tenant.Grants[0].Tenant != conf.DefaultTenant || len(tenant.Hosts) != 3 {
 		t.Errorf("tenant token %+v", tenant)
 	}
 	for _, bad := range []api.Allow{
-		{}, {Port: "web"}, {Box: "nope"}, {Box: "a", Port: "ssh"}, {Tenant: "other"}, {Box: "a", Expires: time.Now().Add(-time.Hour)},
-		{Box: "a", Endpoints: []string{"public"}}, {Box: "a", Action: "destroy"},
-		{Box: "a", Action: api.Approve}, {Tenant: "nope", Action: api.Approve}, {Box: "a", Action: api.Admin},
+		{}, {Port: "web"}, {Box: "nope.default"}, {Box: "a.default", Port: "ssh"}, {Tenant: "other"}, {Box: "a.default", Expires: time.Now().Add(-time.Hour)},
+		{Box: "a.default", Endpoints: []string{"public"}}, {Box: "a.default", Action: "destroy"},
+		{Box: "a.default", Action: api.Approve}, {Tenant: "nope", Action: api.Approve}, {Box: "a.default", Action: api.Admin},
 	} {
 		if !d.refused(bad) {
 			t.Errorf("made %+v", bad)
 		}
 	}
-	if e := d.expose(ports); e.Hosts["web.a.x.test"].Grants != 3 || e.Hosts["api.a.x.test"].Grants != 2 {
+	if e := d.expose(ports); e.Hosts["web.a.default.x.test"].Grants != 3 || e.Hosts["api.a.default.x.test"].Grants != 2 {
 		t.Errorf("expose counts %+v", e)
 	}
 
@@ -240,12 +240,12 @@ func TestTokens(t *testing.T) {
 	}
 	d.must("DELETE", "/v1/tokens/"+itoa(admin.ID), nil, nil)
 	for q, want := range map[string][]int64{
-		"":                {port.ID, box.ID, tenant.ID, other.ID, approver.ID},
-		"?box=a":          all,
-		"?box=a&port=web": all,
-		"?box=a&port=api": {box.ID, tenant.ID},
-		"?box=b":          {tenant.ID},
-		"?box=a.acme":     {other.ID},
+		"":                        {port.ID, box.ID, tenant.ID, other.ID, approver.ID},
+		"?box=a.default":          all,
+		"?box=a.default&port=web": all,
+		"?box=a.default&port=api": {box.ID, tenant.ID},
+		"?box=b.default":          {tenant.ID},
+		"?box=a.acme":             {other.ID},
 	} {
 		if got := ids(q); !slices.Equal(got, want) {
 			t.Errorf("ls%s: %v, want %v", q, got, want)
@@ -262,7 +262,7 @@ func TestTokens(t *testing.T) {
 	if got := ids(""); !slices.Equal(got, []int64{box.ID, tenant.ID}) {
 		t.Errorf("after rm: %v", got)
 	}
-	if e := d.expose(ports); e.Hosts["web.a.x.test"].Grants != 1 {
+	if e := d.expose(ports); e.Hosts["web.a.default.x.test"].Grants != 1 {
 		t.Errorf("expired token counted: %+v", e)
 	}
 }
@@ -272,19 +272,19 @@ func TestGrants(t *testing.T) {
 	both := []string{"local", "public"}
 	d.expose(api.Expose{Ports: map[string]int{"web": 80, "api": 3000}, Endpoints: both})
 	in := time.Now().Add(time.Hour)
-	tok := d.token(api.Allow{Box: "a", Port: "web", Expires: in})
+	tok := d.token(api.Allow{Box: "a.default", Port: "web", Expires: in})
 	to := "token:" + itoa(tok.ID)
 
-	gs := d.grant(to, api.Allow{Box: "a", Port: "api", Endpoints: both})
+	gs := d.grant(to, api.Allow{Box: "a.default", Port: "api", Endpoints: both})
 	if len(gs) != 2 || gs[0].To != to || gs[0].Endpoint != "local" || gs[1].Endpoint != "public" || !gs[0].Expires.Equal(tok.Expires) {
 		t.Errorf("more for a token: %+v", gs)
 	}
-	alice := d.grant("oidc:alice@example.com", api.Allow{Box: "a"})[0]
-	if again := d.grant("oidc:alice@example.com", api.Allow{Box: "a", Expires: in})[0]; again.ID != alice.ID || again.Expires.IsZero() {
+	alice := d.grant("oidc:alice@example.com", api.Allow{Box: "a.default"})[0]
+	if again := d.grant("oidc:alice@example.com", api.Allow{Box: "a.default", Expires: in})[0]; again.ID != alice.ID || again.Expires.IsZero() {
 		t.Errorf("added again: %+v", again)
 	}
 	for _, bad := range []string{"", "alice", ":alice", "oidc:", "token:99", "token:" + token.Identity("x")} {
-		if d.call("POST", "/v1/grants", api.NewGrant{To: bad, Allow: api.Allow{Box: "a"}}, nil) == 200 {
+		if d.call("POST", "/v1/grants", api.NewGrant{To: bad, Allow: api.Allow{Box: "a.default"}}, nil) == 200 {
 			t.Errorf("made a grant for %q", bad)
 		}
 	}
@@ -298,25 +298,25 @@ func TestGrants(t *testing.T) {
 		}
 		return out
 	}
-	aliceA, web := "oidc:alice@example.com local a/", to+" local a/web"
-	apiLocal, apiPublic := to+" local a/api", to+" public a/api"
+	aliceA, web := "oidc:alice@example.com local a.default/", to+" local a.default/web"
+	apiLocal, apiPublic := to+" local a.default/api", to+" public a.default/api"
 	if got := list(""); !slices.Equal(got, []string{web, apiLocal, apiPublic, aliceA}) {
 		t.Errorf("ls: %q", got)
 	}
-	if got := list("?box=a&port=web"); !slices.Equal(got, []string{web, aliceA}) {
+	if got := list("?box=a.default&port=web"); !slices.Equal(got, []string{web, aliceA}) {
 		t.Errorf("ls of web: %q", got)
 	}
 
 	// The grants for a port end when it is removed from their endpoint.
-	d.must("DELETE", "/v1/boxes/a/route?port=api&endpoint=public", nil, nil)
-	if d.call("DELETE", "/v1/boxes/a/route?port=api&endpoint=public", nil, nil) == 200 {
+	d.must("DELETE", "/v1/boxes/a.default/route?port=api&endpoint=public", nil, nil)
+	if d.call("DELETE", "/v1/boxes/a.default/route?port=api&endpoint=public", nil, nil) == 200 {
 		t.Error("unexposed api at public again")
 	}
 	d.expose(api.Expose{Ports: map[string]int{"api": 3000}, Endpoints: both})
 	if got := list(""); !slices.Equal(got, []string{web, apiLocal, aliceA}) {
 		t.Errorf("after unexposing api at public: %q", got)
 	}
-	d.must("DELETE", "/v1/boxes/a/route", nil, nil)
+	d.must("DELETE", "/v1/boxes/a.default/route", nil, nil)
 	if got := list(""); !slices.Equal(got, []string{aliceA}) {
 		t.Errorf("after unexposing all: %q", got)
 	}
@@ -356,9 +356,9 @@ func TestRemove(t *testing.T) {
 	}
 
 	d.expose(api.Expose{Ports: map[string]int{"web": 80}})
-	d.grant("oidc:alice", api.Allow{Box: "a"})
-	d.grant("oidc:alice", api.Allow{Box: "a", Port: "web"})
-	d.change(core.Change{Remove: []conf.Key{{Kind: conf.KindBox, Name: "a"}}})
+	d.grant("oidc:alice", api.Allow{Box: "a.default"})
+	d.grant("oidc:alice", api.Allow{Box: "a.default", Port: "web"})
+	d.change(core.Change{Remove: []conf.Key{{Kind: conf.KindBox, Name: "a.default"}}})
 	if _, gs, err := d.grants.List(); err != nil || len(gs) != 1 || gs[0].Port != "" {
 		t.Errorf("after removing the box: %+v, %v", gs, err)
 	}
@@ -370,44 +370,44 @@ func TestRemove(t *testing.T) {
 func TestExposeMerge(t *testing.T) {
 	d := newDaemon(t, "local=https://x.test")
 	rule := func(name string, port int, public bool) core.Rule {
-		return core.Expose("local", "a", name, port, public)
+		return core.Expose("local", "a.default", name, port, public)
 	}
 
 	d.expose(api.Expose{Public: true, Ports: map[string]int{"service-a": 8080, "service-b": 8081}})
 	d.expose(api.Expose{Ports: map[string]int{"service-a": 8080, "service-c": 8082}})
 	want := []core.Rule{rule("service-a", 8080, false), rule("service-b", 8081, true), rule("service-c", 8082, false)}
-	if got := d.rules("a"); !slices.Equal(got, want) {
+	if got := d.rules("a.default"); !slices.Equal(got, want) {
 		t.Errorf("after two exposes: %+v, want %+v", got, want)
 	}
 	list, err := d.boxes.(*boxes.Boxes).List("")
-	if err != nil || len(list) == 0 || list[0].Route == nil || !slices.Equal(list[0].Route.Public, []string{"service-b.a.x.test"}) {
+	if err != nil || len(list) == 0 || list[0].Route == nil || !slices.Equal(list[0].Route.Public, []string{"service-b.a.default.x.test"}) {
 		t.Errorf("ls: %+v, %v", list, err)
 	}
 
-	d.must("DELETE", "/v1/boxes/a/route?port=service-c", nil, nil)
-	if d.call("DELETE", "/v1/boxes/a/route?port=nope", nil, nil) == 200 {
+	d.must("DELETE", "/v1/boxes/a.default/route?port=service-c", nil, nil)
+	if d.call("DELETE", "/v1/boxes/a.default/route?port=nope", nil, nil) == 200 {
 		t.Error("unexposed a port the route doesn't have")
 	}
 	d.expose(api.Expose{Ports: map[string]int{"service-b": 9000}})
 	want = []core.Rule{rule("service-a", 8080, false), rule("service-b", 9000, false)}
-	if got := d.rules("a"); !slices.Equal(got, want) {
+	if got := d.rules("a.default"); !slices.Equal(got, want) {
 		t.Errorf("after unexpose and re-expose: %+v, want %+v", got, want)
 	}
 
-	d.must("DELETE", "/v1/boxes/a/route?port=service-a&port=service-b", nil, nil)
-	if got := d.rules("a"); len(got) > 0 {
+	d.must("DELETE", "/v1/boxes/a.default/route?port=service-a&port=service-b", nil, nil)
+	if got := d.rules("a.default"); len(got) > 0 {
 		t.Errorf("left %+v", got)
 	}
 
 	// A host that Let's Encrypt has no certificates for.
-	if d.call("PUT", "/v1/boxes/a/route", api.Expose{Ports: map[string]int{"ab--c": 80}}, nil) == 200 {
+	if d.call("PUT", "/v1/boxes/a.default/route", api.Expose{Ports: map[string]int{"ab--c": 80}}, nil) == 200 {
 		t.Error("exposed a bad host")
 	}
 }
 
 func TestExposeImagePorts(t *testing.T) {
 	d := newDaemon(t, "local=https://x.test")
-	img := filepath.Join(d.objects.Run.State, "disks", "a", "image.json")
+	img := filepath.Join(d.objects.Run.State, "disks", "a.default", "image.json")
 	if err := os.MkdirAll(filepath.Dir(img), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -415,26 +415,26 @@ func TestExposeImagePorts(t *testing.T) {
 		t.Fatal(err)
 	}
 	rule := func(name string, port int) core.Rule {
-		return core.Expose("local", "a", name, port, false)
+		return core.Expose("local", "a.default", name, port, false)
 	}
 
 	// Bare expose uses the image's ports.
 	d.expose(api.Expose{})
-	if got := d.rules("a"); !slices.Equal(got, []core.Rule{rule("web", 80)}) {
+	if got := d.rules("a.default"); !slices.Equal(got, []core.Rule{rule("web", 80)}) {
 		t.Fatalf("bare expose: %+v", got)
 	}
 
 	// After unexposing an image port, exposing another port does not silently
 	// re-expose the unexposed image port.
-	d.must("DELETE", "/v1/boxes/a/route?port=web", nil, nil)
+	d.must("DELETE", "/v1/boxes/a.default/route?port=web", nil, nil)
 	d.expose(api.Expose{Ports: map[string]int{"api": 3000}})
-	if got := d.rules("a"); !slices.Equal(got, []core.Rule{rule("api", 3000)}) {
+	if got := d.rules("a.default"); !slices.Equal(got, []core.Rule{rule("api", 3000)}) {
 		t.Fatalf("after unexpose + expose other: %+v", got)
 	}
 
 	// Bare expose explicitly re-adds the image's ports alongside existing ones.
 	d.expose(api.Expose{})
-	if got := d.rules("a"); !slices.Equal(got, []core.Rule{rule("api", 3000), rule("web", 80)}) {
+	if got := d.rules("a.default"); !slices.Equal(got, []core.Rule{rule("api", 3000), rule("web", 80)}) {
 		t.Fatalf("bare re-expose: %+v", got)
 	}
 }
@@ -443,34 +443,34 @@ func TestEndpoints(t *testing.T) {
 	d := newDaemon(t, "local=https://x.internal:8443", "public=https://y.test")
 	web, api3000 := map[string]int{"web": 80}, map[string]int{"api": 3000}
 
-	if e := d.expose(api.Expose{Ports: web}); !slices.Equal(hosts(e), []string{"web.a.x.internal"}) {
+	if e := d.expose(api.Expose{Ports: web}); !slices.Equal(hosts(e), []string{"web.a.default.x.internal"}) {
 		t.Errorf("the default: %+v", e)
 	}
-	if e := d.expose(api.Expose{Ports: web, Endpoints: []string{"public"}}); !slices.Equal(hosts(e), []string{"web.a.y.test"}) {
+	if e := d.expose(api.Expose{Ports: web, Endpoints: []string{"public"}}); !slices.Equal(hosts(e), []string{"web.a.default.y.test"}) {
 		t.Errorf("only public: %+v", e)
 	}
 	e := d.expose(api.Expose{Ports: web, Endpoints: []string{"public", "local"}})
-	if h := e.Hosts["web.a.x.internal"]; len(e.Hosts) != 2 || h.Endpoint != "local" || h.URL != "https://web.a.x.internal:8443" {
+	if h := e.Hosts["web.a.default.x.internal"]; len(e.Hosts) != 2 || h.Endpoint != "local" || h.URL != "https://web.a.default.x.internal:8443" {
 		t.Errorf("both: %+v", e)
 	}
-	if h := e.Hosts["web.a.y.test"]; h.Endpoint != "public" || h.URL != "https://web.a.y.test" {
+	if h := e.Hosts["web.a.default.y.test"]; h.Endpoint != "public" || h.URL != "https://web.a.default.y.test" {
 		t.Errorf("both: %+v", e)
 	}
 	// The other ports stay where they are.
-	if e := d.expose(api.Expose{Ports: api3000, Endpoints: []string{"public"}}); !slices.Equal(hosts(e), []string{"api.a.y.test", "web.a.x.internal", "web.a.y.test"}) {
+	if e := d.expose(api.Expose{Ports: api3000, Endpoints: []string{"public"}}); !slices.Equal(hosts(e), []string{"api.a.default.y.test", "web.a.default.x.internal", "web.a.default.y.test"}) {
 		t.Errorf("api at public: %+v", e)
 	}
 	for _, name := range []string{"BAD", "other"} {
-		if d.call("PUT", "/v1/boxes/a/route", api.Expose{Ports: web, Endpoints: []string{name}}, nil) == 200 {
+		if d.call("PUT", "/v1/boxes/a.default/route", api.Expose{Ports: web, Endpoints: []string{name}}, nil) == 200 {
 			t.Errorf("exposed at %q", name)
 		}
 	}
 
-	local, public := d.token(api.Allow{Box: "a"}), d.token(api.Allow{Box: "a", Endpoints: []string{"public"}})
-	if local.Login != "https://x.internal:8443/__cradle/login/token/?next=%2F&to=web.a.x.internal&token="+local.Secret || !slices.Equal(local.Hosts, []string{"https://web.a.x.internal:8443"}) {
+	local, public := d.token(api.Allow{Box: "a.default"}), d.token(api.Allow{Box: "a.default", Endpoints: []string{"public"}})
+	if local.Login != "https://x.internal:8443/__cradle/login/token/?next=%2F&to=web.a.default.x.internal&token="+local.Secret || !slices.Equal(local.Hosts, []string{"https://web.a.default.x.internal:8443"}) {
 		t.Errorf("local token: %+v", local)
 	}
-	if public.Login != "https://y.test/__cradle/login/token/?next=%2F&token="+public.Secret || !slices.Equal(public.Hosts, []string{"https://api.a.y.test", "https://web.a.y.test"}) {
+	if public.Login != "https://y.test/__cradle/login/token/?next=%2F&token="+public.Secret || !slices.Equal(public.Hosts, []string{"https://api.a.default.y.test", "https://web.a.default.y.test"}) {
 		t.Errorf("public token: %+v", public)
 	}
 
@@ -478,20 +478,20 @@ func TestEndpoints(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := list[0].Route; r.URLs["web.a.x.internal"] != "https://web.a.x.internal:8443" || r.Endpoints["api.a.y.test"] != "public" || r.PortNames["api.a.y.test"] != "api" || r.Ports["api"] != 3000 {
+	if r := list[0].Route; r.URLs["web.a.default.x.internal"] != "https://web.a.default.x.internal:8443" || r.Endpoints["api.a.default.y.test"] != "public" || r.PortNames["api.a.default.y.test"] != "api" || r.Ports["api"] != 3000 {
 		t.Errorf("ls: %+v", r)
 	}
 
-	d.must("DELETE", "/v1/boxes/a/route?port=web&endpoint=public", nil, nil)
-	if got, want := d.rules("a"), []core.Rule{core.Expose("local", "a", "web", 80, false), core.Expose("public", "a", "api", 3000, false)}; !sameRules(got, want) {
+	d.must("DELETE", "/v1/boxes/a.default/route?port=web&endpoint=public", nil, nil)
+	if got, want := d.rules("a.default"), []core.Rule{core.Expose("local", "a.default", "web", 80, false), core.Expose("public", "a.default", "api", 3000, false)}; !sameRules(got, want) {
 		t.Errorf("after unexposing web at public: %+v, want %+v", got, want)
 	}
-	if d.call("DELETE", "/v1/boxes/a/route?endpoint=other", nil, nil) == 200 {
+	if d.call("DELETE", "/v1/boxes/a.default/route?endpoint=other", nil, nil) == 200 {
 		t.Error("unexposed at an endpoint where it wasn't")
 	}
 
 	// Without ports, everything is also exposed at the default endpoint.
-	if e := d.expose(api.Expose{}); !slices.Equal(hosts(e), []string{"api.a.x.internal", "api.a.y.test", "web.a.x.internal"}) {
+	if e := d.expose(api.Expose{}); !slices.Equal(hosts(e), []string{"api.a.default.x.internal", "api.a.default.y.test", "web.a.default.x.internal"}) {
 		t.Errorf("without ports: %+v", e)
 	}
 }
@@ -504,7 +504,7 @@ func sameRules(a, b []core.Rule) bool {
 // keeps its rules and grants, but doesn't serve them.
 func TestLostEndpoint(t *testing.T) {
 	none := newDaemon(t)
-	if none.call("PUT", "/v1/boxes/a/route", api.Expose{Ports: map[string]int{"web": 80}}, nil) == 200 || !none.refused(api.Allow{Box: "a"}) {
+	if none.call("PUT", "/v1/boxes/a.default/route", api.Expose{Ports: map[string]int{"web": 80}}, nil) == 200 || !none.refused(api.Allow{Box: "a.default"}) {
 		t.Error("exposed a port, or made a grant, for nothing")
 	}
 	if none.URL("/x") != "" || len(none.Sources(nil)) != 0 {
@@ -513,7 +513,7 @@ func TestLostEndpoint(t *testing.T) {
 
 	d := newDaemon(t, "local=https://x.test", "public=https://y.test")
 	d.expose(api.Expose{Ports: map[string]int{"web": 80}, Endpoints: []string{"public"}})
-	tok := d.token(api.Allow{Box: "a", Endpoints: []string{"public"}})
+	tok := d.token(api.Allow{Box: "a.default", Endpoints: []string{"public"}})
 	d.endpoints = d.endpoints[:1]
 	var toks []api.Token
 	if d.must("GET", "/v1/tokens", nil, &toks); len(toks) != 1 || toks[0].ID != tok.ID || toks[0].Login != "" || len(toks[0].Hosts) != 0 {
@@ -522,7 +522,7 @@ func TestLostEndpoint(t *testing.T) {
 	if st, err := d.source("local").State(t.Context()); err != nil || len(st.Ports)+len(st.Tokens)+len(st.Grants) != 0 {
 		t.Errorf("local serves %+v, %v", st, err)
 	}
-	if len(d.rules("a")) != 1 {
+	if len(d.rules("a.default")) != 1 {
 		t.Error("the rule is gone")
 	}
 
@@ -538,22 +538,22 @@ func TestLostEndpoint(t *testing.T) {
 func TestBoxInfo(t *testing.T) {
 	d := newDaemon(t, "local=https://x.internal", "public=https://y.test")
 	d.expose(api.Expose{Ports: map[string]int{"pi": 8787}})
-	got := d.boxInfo("a", d.rules("a"))
+	got := d.boxInfo("a.default", d.rules("a.default"))
 	want := api.BoxInfo{
 		Name: "a", Tenant: "default", Domain: "x.internal", Internal: "a.cyac.internal",
-		Ports: map[string]api.BoxPort{"pi": {Port: 8787, Host: "pi.a.x.internal", URL: "https://pi.a.x.internal/"}},
+		Ports: map[string]api.BoxPort{"pi": {Port: 8787, Host: "pi.a.default.x.internal", URL: "https://pi.a.default.x.internal/"}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)
 	}
-	if raw, _ := json.Marshal(got.Ports["pi"]); string(raw) != `{"port":8787,"host":"pi.a.x.internal","url":"https://pi.a.x.internal/"}` {
+	if raw, _ := json.Marshal(got.Ports["pi"]); string(raw) != `{"port":8787,"host":"pi.a.default.x.internal","url":"https://pi.a.default.x.internal/"}` {
 		t.Errorf("JSON %s", raw)
 	}
 
 	// A host outside .internal comes first.
 	d.expose(api.Expose{Ports: map[string]int{"pi": 8787}, Endpoints: []string{"local", "public"}})
-	p := d.boxInfo("a", d.rules("a")).Ports["pi"]
-	if p.Host != "pi.a.y.test" || !slices.Equal(p.Hosts, []string{"pi.a.y.test", "pi.a.x.internal"}) || !slices.Equal(p.URLs, []string{"https://pi.a.y.test/", "https://pi.a.x.internal/"}) {
+	p := d.boxInfo("a.default", d.rules("a.default")).Ports["pi"]
+	if p.Host != "pi.a.default.y.test" || !slices.Equal(p.Hosts, []string{"pi.a.default.y.test", "pi.a.default.x.internal"}) || !slices.Equal(p.URLs, []string{"https://pi.a.default.y.test/", "https://pi.a.default.x.internal/"}) {
 		t.Errorf("at both: %+v", p)
 	}
 
@@ -561,7 +561,7 @@ func TestBoxInfo(t *testing.T) {
 	if got.Name != "dev" || got.Tenant != "acme" || got.Internal != "dev.cyac.internal" || got.Ports["pi"].Host != "pi.dev.acme.x.internal" {
 		t.Errorf("tenant box: %+v", got)
 	}
-	if got := d.boxInfo("b", nil); got.Ports == nil || len(got.Ports) != 0 {
+	if got := d.boxInfo("b.default", nil); got.Ports == nil || len(got.Ports) != 0 {
 		t.Errorf("unexposed: got ports %v, want {}", got.Ports)
 	}
 }
@@ -572,18 +572,18 @@ func TestSources(t *testing.T) {
 	d := newDaemon(t, "local=https://x.test", "public=https://y.test")
 	d.expose(api.Expose{Ports: map[string]int{"private": 1}})
 	d.expose(api.Expose{Ports: map[string]int{"web": 80}, Endpoints: []string{"public"}})
-	local, public := d.token(api.Allow{Box: "a"}), d.token(api.Allow{Box: "a", Endpoints: []string{"public"}})
+	local, public := d.token(api.Allow{Box: "a.default"}), d.token(api.Allow{Box: "a.default", Endpoints: []string{"public"}})
 	approver := d.token(api.Allow{Tenant: "default", Action: api.Approve})
-	old := d.token(api.Allow{Box: "a", Endpoints: []string{"public"}})
+	old := d.token(api.Allow{Box: "a.default", Endpoints: []string{"public"}})
 	d.must("POST", "/v1/tokens/"+itoa(old.ID)+"/expire", api.Expire{}, nil)
-	d.grant("oidc:alice", api.Allow{Box: "a"})
+	d.grant("oidc:alice", api.Allow{Box: "a.default"})
 
 	tok := func(t api.Token) link.Token { return link.Token{ID: token.Identity(t.Secret)} }
 	opens := func(endpoint, to string) auth.Grant {
-		return auth.Grant{To: to, Action: auth.Open, Endpoint: endpoint, Tenant: "default", Box: "a"}
+		return auth.Grant{To: to, Action: auth.Open, Endpoint: endpoint, Tenant: "default", Box: "a.default"}
 	}
-	web := link.Port{Tenant: "default", Box: "a", Name: "web", Number: 80}
-	private := link.Port{Tenant: "default", Box: "a", Name: "private", Number: 1}
+	web := link.Port{Tenant: "default", Box: "a.default", Name: "web", Number: 80}
+	private := link.Port{Tenant: "default", Box: "a.default", Name: "private", Number: 1}
 	for name, want := range map[string]link.State{
 		"local": {
 			Ports: []link.Port{private}, Tokens: []link.Token{tok(local), tok(approver)}, Pages: true,
