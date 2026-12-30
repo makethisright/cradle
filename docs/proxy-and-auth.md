@@ -10,9 +10,9 @@
   - `--pages <endpoint>`: the endpoint with the [page for approving access requests](networking-and-services.md#access-requests) and the [admin panel](admin-panel.md). Without `--pages`, neither page is served.
   - `--group`: the API socket's group.
 - **CLI commands** talk to `$CRADLE_SOCKET` (default `/run/cradle/cradle.sock`).
-- `cradle start` and `cradle stop` call `systemctl start|stop cradle-box@<name>`. `cradle kill` ends the VM first, and then calls `systemctl stop`.
+- `cradle start` and `cradle stop` call `systemctl start|stop cradle-box@<name>.<tenant>`. `cradle kill` ends the VM first, and then calls `systemctl stop`.
 - `cradle exec` and `cradle console` upgrade the HTTP connection to a raw terminal stream.
-- Unit logs appear in `journalctl -u cradle-box@<name>`; daemon API logs appear in `journalctl -u cradle`.
+- Unit logs appear in `journalctl -u cradle-box@<name>.<tenant>`; daemon API logs appear in `journalctl -u cradle`.
 - `cradle completion bash|zsh|fish|powershell` queries the daemon socket for live completions.
 
 ### Socket Permissions
@@ -45,7 +45,7 @@ cradle unexpose web site                # remove one port
 cradle unexpose web                     # remove all ports
 ```
 
-- Each exposed port is served at `<name>.<box>.<root domain>`, covered by one `*.<root domain>` wildcard DNS record. Bare `<box>.<root domain>` returns **404**.
+- Each exposed port is served at `<name>.<box>.<tenant>.<root domain>`, also in the tenant `default`. One `*.<root domain>` wildcard DNS record covers all of them. `<box>.<tenant>.<root domain>` returns **404**.
 - Images may declare default ports with `cyac.nullvoid.space/expose.<name>=<port>` labels, read at seed time and exposed when `cradle expose <box>` is run with no ports given. Passing `<pname>=<port>` arguments exposes only those ports (plus any already exposed).
 - `--public` opens the specified ports to anyone. The proxy still strips its own credentials there. Running `expose` again without `--public` makes a port private.
 - `/__cradle/` belongs to the proxy on every host, public ones included: nothing under it reaches a box. A private host answers its login handoff there and **404** for the rest.

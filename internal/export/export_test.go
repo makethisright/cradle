@@ -55,7 +55,8 @@ receive)
 rename)
 	from="$3"; to="$4"
 	base="` + filepath.Dir(filepath.Dir(imageRecord)) + `"
-	mv "$base/${from##*/}" "$base/${to##*/}" ;;
+	mv "$base/${from##*/}" "$base/${to##*/}"
+	mkdir -p "$(dirname "` + box.DevDir + `/$to")" && mv "` + box.DevDir + `/$from" "` + box.DevDir + `/$to" ;;
 esac
 `
 	for name, script := range map[string]string{"zfs": zfs, "mount": "#!/bin/sh\n", "umount": "#!/bin/sh\n"} {
@@ -191,7 +192,7 @@ func TestExportImport(t *testing.T) {
 		"receive -u -o mountpoint=" + filepath.Join(d.run.State, "disks", "c.default.import-"),
 		"receive -u -o volmode=dev tank/boxes/c.default.import-",
 		"rename -u tank/boxes/c.default.import-",
-		"set mountpoint=" + filepath.Join(d.run.State, "disks", "c.default") + " tank/boxes/c.default\n",
+		"set mountpoint=" + filepath.Join(d.run.State, "disks", "c.default") + " tank/boxes/c.default.import-",
 		"destroy -r tank/boxes/a.default@cradle-export-",
 	} {
 		if !strings.Contains(string(calls), want) {

@@ -29,7 +29,7 @@ Not in v1: applying a directory of files, per-tenant limits, a history of change
 
 `settings` contains keys such as `Image` and `Route`. Package `conf` parses and checks them, so there is one definition of a valid object. A typed column for each key would be a second one.
 
-Only the daemon opens the database. It has one connection, and each change is one transaction.
+Only the daemon opens the database, and before it `cradle-migrate`, which has the [migrations](../installation.md#upgrading). The daemon refuses a database of another version. It has one connection, and each change is one transaction.
 
 Records of running objects stay in `/run/cradle-run`. They describe kernel objects, which are gone after a reboot, and stopping an object must work while the daemon is down.
 

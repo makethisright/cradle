@@ -45,7 +45,7 @@ func create(tx *sql.Tx, version int, schema string) error {
 	case have > version:
 		return fmt.Errorf("version %d is of a newer cradle", have)
 	case tables > 0:
-		return fmt.Errorf("version %d is of an older cradle, and isn't migrated: move the file away to start anew", have)
+		return fmt.Errorf("version %d is of an older cradle: run cradle-migrate, or move the file away to start anew", have)
 	}
 	_, err := tx.Exec(schema + fmt.Sprintf(`PRAGMA user_version = %d`, version))
 	return err

@@ -2,7 +2,6 @@ package main
 
 import (
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -29,35 +28,91 @@ func execSQL(t *testing.T, path, stmt string) {
 	}
 }
 
-func TestBailsWhenNothingNeeded(t *testing.T) {
-	dir := t.TempDir()
-	e := &env{
-		stateDir: filepath.Join(dir, "state"),
-		dataset:  "tank/boxes",
-		unitsDir: filepath.Join(dir, "units"),
-		runDir:   filepath.Join(dir, "run"),
-		systemctl: func(...string) error {
-			t.Fatal("systemctl should not be called when no migration is needed")
-			return nil
-		},
-		listDatasets: func(string) ([]string, error) {
-			t.Fatal("listDatasets should not be called when no migration is needed")
-			return nil, nil
-		},
-		renameDataset: func(string, string) error {
-			t.Fatal("renameDataset should not be called when no migration is needed")
-			return nil
-		},
+func write(t *testing.T, path, data string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	// Fresh install: no state dir at all.
-	if err := runMigrations(e, migrations); err != nil {
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// fakeHost has datasets and units, and records what is done to them.
+type fakeHost struct {
+	datasets []string
+	running  []string
+	did      []string
+	fail     string // what fails, once
+}
+
+func (h *fakeHost) do(what string) error {
+	h.did = append(h.did, what)
+	if what == h.fail {
+		h.fail = ""
+		return errors.New("failed")
+	}
+	return nil
+}
+
+func (h *fakeHost) children(parent string) (out []string, err error) {
+	for _, ds := range h.datasets {
+		if name, ok := strings.CutPrefix(ds, parent+"/"); ok && !strings.Contains(name, "/") {
+			out = append(out, name)
+		}
+	}
+	return out, nil
+}
+
+func (h *fakeHost) rename(st box.Store, from, to string) error {
+	from, to = st.Dataset+"/"+from, st.Dataset+"/"+to
+	if err := h.do("rename " + from + " " + to); err != nil {
+		return err
+	}
+	for i, ds := range h.datasets {
+		if ds == from || strings.HasPrefix(ds, from+"/") {
+			h.datasets[i] = to + strings.TrimPrefix(ds, from)
+		}
+	}
+	return nil
+}
+
+func (h *fakeHost) env(dir string) *env {
+	return &env{
+		stateDir: filepath.Join(dir, "state"), dataset: "tank/cradle",
+		unitsDir: filepath.Join(dir, "units"), runDir: filepath.Join(dir, "run"),
+		systemctl: func(args ...string) error {
+			if err := h.do(strings.Join(args, " ")); err != nil {
+				return err
+			}
+			h.running = slices.DeleteFunc(h.running, func(u string) bool { return slices.Contains(args, u) })
+			return nil
+		},
+		states: func(units ...string) ([]string, error) {
+			out := make([]string, len(units))
+			for i, u := range units {
+				out[i] = "inactive"
+				if slices.Contains(h.running, u) {
+					out[i] = "active"
+				}
+			}
+			return out, nil
+		},
+		startLater: func(units ...string) error { return h.do("later " + strings.Join(units, " ")) },
+		zfs:        h,
+	}
+}
+
+func TestNothingToMigrate(t *testing.T) {
+	h := &fakeHost{datasets: []string{"tank/cradle/boxes/web"}}
+	e := h.env(t.TempDir())
+	if err := migrate(e, migrations); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(e.stateDir); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("stateDir was created on no-op: %v", err)
+		t.Errorf("made the state directory: %v", err)
 	}
 
-	// Already at current schema versions: still a no-op.
 	if err := os.MkdirAll(e.stateDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -66,40 +121,26 @@ func TestBailsWhenNothingNeeded(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Close()
-	g, err := grants.Open(filepath.Join(e.stateDir, "tokens.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	g.Close()
-	r, err := mcp.OpenStore(filepath.Join(e.stateDir, "requests.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	r.Close()
-	if err := runMigrations(e, migrations); err != nil {
-		t.Fatal(err)
+	if err := migrate(e, migrations); err != nil || len(h.did) > 0 {
+		t.Errorf("%v, did %q", err, h.did)
 	}
 }
 
-func TestMigrateDefaultTenant(t *testing.T) {
-	dir := t.TempDir()
-	stateDir := filepath.Join(dir, "state")
-	unitsDir := filepath.Join(dir, "units")
-	runDir := filepath.Join(dir, "run")
-
-	write := func(path, data string) {
-		t.Helper()
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
-			t.Fatal(err)
-		}
+func TestQualify(t *testing.T) {
+	h := &fakeHost{
+		datasets: []string{
+			"tank/cradle/boxes", "tank/cradle/images", "tank/cradle/images/abc",
+			"tank/cradle/boxes/db", "tank/cradle/boxes/web", "tank/cradle/boxes/web/root", "tank/cradle/boxes/web.acme",
+		},
+		running: []string{"cradle-box@web.service", "cradle-network@dev.service", "cradle-box@web.acme.service", "cradle-router@default.service"},
+		fail:    "rename tank/cradle/boxes/web tank/cradle/boxes/web.default",
 	}
-
-	// Seed pre-migration databases: state.db v3, tokens.db v2, requests.db v1.
-	if err := os.MkdirAll(stateDir, 0o700); err != nil {
-		t.Fatal(err)
+	e := h.env(t.TempDir())
+	stateDir := e.stateDir
+	for _, dir := range []string{stateDir, e.runDir} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
 	execSQL(t, filepath.Join(stateDir, "state.db"), `
 		CREATE TABLE tenants (name TEXT PRIMARY KEY) STRICT;
@@ -156,45 +197,28 @@ func TestMigrateDefaultTenant(t *testing.T) {
 			('dev.acme', 'b.com', 'direct.acme', 2, 'web.acme', 'me', 1);
 	`)
 
-	// Seed legacy host state.
-	for _, u := range []string{"cradle-box@web.service", "cradle-network@dev.service", "cradle-box@web.acme.service", "cradle-router@default.service"} {
-		write(filepath.Join(unitsDir, u), "")
+	for _, u := range append([]string{"cradle-box@db.service"}, h.running...) {
+		write(t, filepath.Join(e.unitsDir, u), "")
 	}
-	write(filepath.Join(runDir, "target-started"), "")
-	write(filepath.Join(stateDir, "credentials", "default", "box", "web", "ssh"), "secret")
-	write(filepath.Join(stateDir, "credentials", "acme", "box", "web.acme", "ssh"), "acme-secret")
-	write(filepath.Join(stateDir, "disks", "web", "image.json"), `{"name":"web","image":"i"}`)
-	write(filepath.Join(stateDir, "disks", "web", "prev.json"), `{"name":"web","image":"old"}`)
-	write(filepath.Join(stateDir, "logs", "web.console.log"), "boot\n")
+	write(t, filepath.Join(stateDir, "credentials/default/box/web/ssh"), "secret")
+	write(t, filepath.Join(stateDir, "credentials/acme/box/web.acme/ssh"), "acme")
+	write(t, filepath.Join(stateDir, "logs/web.console.log"), "boot")
+	write(t, filepath.Join(stateDir, "logs/web.acme.console.log"), "acme boot")
 
-	var stopped, renamed []string
-	e := &env{
-		stateDir: stateDir,
-		dataset:  "tank/boxes",
-		unitsDir: unitsDir,
-		runDir:   runDir,
-		systemctl: func(args ...string) error {
-			stopped = append(stopped, strings.Join(args, " "))
-			return nil
-		},
-		listDatasets: func(string) ([]string, error) { return []string{"web", "web.acme"}, nil },
-		renameDataset: func(from, to string) error {
-			renamed = append(renamed, from+"->"+to)
-			return os.Rename(filepath.Join(stateDir, "disks", from), filepath.Join(stateDir, "disks", to))
-		},
+	if err := migrate(e, migrations); err == nil {
+		t.Fatal("a failed rename was ignored")
 	}
-
-	if err := runMigrations(e, migrations); err != nil {
+	if err := migrate(e, migrations); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(stopped, []string{"stop cradle-box@web.service cradle-network@dev.service"}) {
-		t.Errorf("stopped = %q", stopped)
-	}
-	if !slices.Equal(renamed, []string{"web->web.default"}) {
-		t.Errorf("renamed = %q", renamed)
-	}
-	if _, err := os.Stat(filepath.Join(runDir, "target-started")); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("target-started should be cleared after stopping legacy units: %v", err)
+	if want := []string{
+		"stop cradle-box@web.service cradle-network@dev.service",
+		"rename tank/cradle/boxes/db tank/cradle/boxes/db.default",
+		"rename tank/cradle/boxes/web tank/cradle/boxes/web.default",
+		"rename tank/cradle/boxes/web tank/cradle/boxes/web.default",
+		"later cradle-box@web.default.service cradle-network@dev.default.service",
+	}; !slices.Equal(h.did, want) {
+		t.Errorf("did %q, want %q", h.did, want)
 	}
 
 	// Verify state.db opens cleanly at v4 with all leases and exposed ports intact.
@@ -242,31 +266,26 @@ func TestMigrateDefaultTenant(t *testing.T) {
 	}
 	defer rStore.Close()
 
-	// Verify host files.
-	if b, err := os.ReadFile(filepath.Join(stateDir, "credentials", "default", "box", "web.default", "ssh")); err != nil || string(b) != "secret" {
-		t.Errorf("cred: %q, %v", b, err)
-	}
-	for _, f := range []string{"image.json", "prev.json"} {
-		data, err := os.ReadFile(filepath.Join(stateDir, "disks", "web.default", f))
-		if err != nil {
-			t.Fatal(err)
-		}
-		var rec box.Record
-		if err := json.Unmarshal(data, &rec); err != nil || rec.Name != "web.default" {
-			t.Errorf("%s: %+v, %v", f, rec, err)
-		}
-	}
-	if b, err := os.ReadFile(filepath.Join(stateDir, "logs", "web.default.console.log")); err != nil || string(b) != "boot\n" {
-		t.Errorf("log: %q, %v", b, err)
+	var network, service, approved string
+	if err := rStore.Tx(func(tx *sql.Tx) error {
+		return tx.QueryRow(`SELECT r.network, r.service, a.box FROM requests r JOIN approvals a ON a.request = r.id WHERE r.box = 'web.default'`).Scan(&network, &service, &approved)
+	}); err != nil || network != "dev.default" || service != "direct.default" || approved != "web.default" {
+		t.Errorf("request: %q, %q, %q, %v", network, service, approved, err)
 	}
 
-	// Second run after legacy units are removed bails immediately.
-	os.Remove(filepath.Join(unitsDir, "cradle-box@web.service"))
-	os.Remove(filepath.Join(unitsDir, "cradle-network@dev.service"))
-	e.systemctl = func(...string) error { t.Fatal("should bail"); return nil }
-	e.listDatasets = func(string) ([]string, error) { t.Fatal("should bail"); return nil, nil }
-	e.renameDataset = func(string, string) error { t.Fatal("should bail"); return nil }
-	if err := runMigrations(e, migrations); err != nil {
-		t.Fatal(err)
+	for file, want := range map[string]string{
+		"credentials/default/box/web.default/ssh": "secret",
+		"credentials/acme/box/web.acme/ssh":       "acme",
+		"logs/web.default.console.log":            "boot",
+		"logs/web.acme.console.log":               "acme boot",
+	} {
+		if b, err := os.ReadFile(filepath.Join(stateDir, file)); err != nil || string(b) != want {
+			t.Errorf("%s: %q, %v", file, b, err)
+		}
+	}
+
+	h.did = nil
+	if err := migrate(e, migrations); err != nil || len(h.did) > 0 {
+		t.Errorf("again: %v, did %q", err, h.did)
 	}
 }

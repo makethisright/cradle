@@ -7,7 +7,7 @@
 //
 // Boxes, networks and services are objects: lists of settings that package
 // conf checks. {kind} is box, network or service, and {name} is a full
-// name (<name>.<tenant>, or <name> in the default tenant). A change is
+// name (<name>.<tenant>). A change is
 // applied to the host before the daemon answers.
 //
 //	GET    /v1/tenants                     → []string

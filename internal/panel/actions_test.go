@@ -81,14 +81,14 @@ func TestRoutesNotApplied(t *testing.T) {
 
 func TestRestarts(t *testing.T) {
 	for path, want := range map[string]string{
-		"/boxes/web.default/start":       "start --no-block cradle-box@web.default.service",
-		"/boxes/web.default/stop":        "stop --no-block cradle-box@web.default.service",
-		"/boxes/web.default/restart":     "restart --no-block cradle-box@web.default.service",
-		"/services/vpn.default/restart":  "restart --no-block wg.service",
-		"/boxes/web.default/reseed":      "404",
-		"/boxes/other.acme/stop":         "404",
-		"/services/direct.acme/restart":  "404",
-		"/boxes/nope.default/stop":       "400",
+		"/boxes/web.default/start":         "start --no-block cradle-box@web.default.service",
+		"/boxes/web.default/stop":          "stop --no-block cradle-box@web.default.service",
+		"/boxes/web.default/restart":       "restart --no-block cradle-box@web.default.service",
+		"/services/vpn.default/restart":    "restart --no-block wg.service",
+		"/boxes/web.default/reseed":        "404",
+		"/boxes/other.acme/stop":           "404",
+		"/services/direct.acme/restart":    "404",
+		"/boxes/nope.default/stop":         "400",
 		"/services/direct.default/restart": "400",
 	} {
 		objs, bx, h := testPanel(t, admins{"default"})
