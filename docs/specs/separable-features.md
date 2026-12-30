@@ -121,9 +121,11 @@ type Boxes interface {
 	// writes them now, rather than within 5 seconds.
 	AddFiles(fn func(box string) ([]File, error))
 	SyncFiles()
-	// Describe has fn add to what `cradle list` shows for the boxes.
+	// Describe has fn add to what `cradle ls` shows for the boxes.
 	Describe(fn func([]api.Box) error)
 	Metrics(box string) (api.Metrics, error)
+	// Command prepares an exec.Cmd to run args inside a running box.
+	Command(box string, args []string, root bool, term string) (*exec.Cmd, error)
 	BalloonInfo(box string) (driver.BalloonInfo, error)
 	ResizeBalloon(box string, bytes uint64) error
 	// Export and Import read and write the disks of a box. An import is for a
@@ -158,7 +160,7 @@ Changes happen one at a time, under one lock:
 4. It saves the change in one transaction.
 5. It updates the host, and calls each `Changed`.
 
-An observer can use the plugin's own tables, but must not call `Apply`, `Set` or `View`, which wait for the lock. No transaction is open while an observer runs.
+An observer can use the plugin's own tables, but must not call `Apply`, `Check`, `Set` or `View`, which wait for the lock. No transaction is open while an observer runs.
 
 `Apply` and `Set` return `ErrChanged` if the state changed since `Version`. A plugin can therefore check something first and then change it. If its check still holds, it tries again, because the other change can be unrelated.
 
@@ -232,15 +234,19 @@ package conf
 type ServiceType struct {
 	Name     string
 	About    string
+	Exit     string        // exit interface created by the process, if this type is an exit
 	Settings []TypeSetting // the keys that its services have
 	Process  func(settings map[string]string) (Process, error)
 }
 
 type Process struct {
-	Program string            // a binary that is installed next to cradle
-	Args    []string
-	Files   map[string]string // files on the host or secret:<name>, by the flag that gets a copy's path
-	Hosts   []string          // that it connects to, to report missing routes
+	Program  string            // a binary that is installed next to cradle
+	Args     []string
+	Stop     []string          // if non-empty, makes the unit Type=oneshot with RemainAfterExit=yes and ExecStop=
+	Files    map[string]string // files on the host or secret:<name>, by the flag (or credential name) that gets a copy's path
+	Hosts    []string          // that it connects to, to report missing routes
+	NetAdmin bool              // grants CAP_NET_ADMIN and AF_NETLINK instead of CAP_NET_BIND_SERVICE
+	OwnDNS   bool              // queries the default gateway directly, so its drop-in omits BindReadOnlyPaths= for /etc/resolv.conf
 }
 ```
 
@@ -249,14 +255,14 @@ A type is a package below `internal/servicetype` that imports only `conf`. The r
 | The core | Does |
 | :--- | :--- |
 | `conf` | Checks that required settings exist, that files are absolute paths or secrets, and that there are no other settings. |
-| `units` | Writes `cradle-service@<service>` with the sandbox, the capability to use port 80, and a credential for each file. The namespace, the resolver and the routes are the same as for a `Unit=`. |
+| `units` | Writes `cradle-service@<service>` with the sandbox, the capability to use port 80 (or `CAP_NET_ADMIN` with `NetAdmin`), and a credential for each file. The namespace, the resolver (omitted when `OwnDNS` is set) and the routes are the same as for a `Unit=`. |
 | `objects` | Restarts the process if the settings change it. |
 | `server` | Reports the hosts that no route of the service leads to. |
 | `cmd/cradle` | Makes a flag of each setting, such as `--value-file` for `ValueFile`. |
 
 To add a type, write its package, and add it to `serviceTypes` in `cmd/cradle`. If a type is removed, services that have it can't be used, and show that. Others aren't affected.
 
-A type can also be an exit by setting `Exit` on `ServiceType`, with `Stop` and `NetAdmin` on `Process` (such as `wireguard`). A process with `Stop` is a oneshot: systemd retries it, and `objects` doesn't wait for it. If a setting has `CheckFile`, the `secret` plugin checks the secrets that services use for it.
+A type can also be an exit by setting `Exit` on `ServiceType`, with `Stop` and `NetAdmin` on `Process` (such as `wireguard`). A process with `Stop` is a oneshot: systemd retries it, and `objects` doesn't wait for it. Setting `OwnDNS` on `Process` omits the `/etc/resolv.conf` mount from the drop-in (such as `inject`). On `TypeSetting`, `Multiline` tells the admin panel to use a multi-line input, and `CheckFile` lets the `secret` plugin validate secrets used for that setting.
 
 ### `mcp`
 
@@ -304,10 +310,10 @@ A later split into a service cuts between the MCP server and the calls to `Firew
 
 | Plugin | Uses |
 | :--- | :--- |
-| `proxy` | `Firewall.Rules` for the exposed ports, `Boxes.Dial`, `Boxes.AddFiles` for the URLs in `box.json`, and `Boxes.Describe`. It observes changes to delete the grants of ports that are removed and of boxes that are purged, with the tokens that have no other grant, and to refuse the removal of a tenant that has tokens or grants. A port counts as removed if no rule has its endpoint, box and name after the change, so it keeps its grants if only its number changes. |
+| `proxy` | `Firewall.Rules` for the exposed ports, `Boxes.Dial`, `Boxes.AddFiles` for the URLs in `box.json`, and `Boxes.Describe`. It observes changes to delete the grants of ports that are removed and of boxes that are purged, with the tokens that have no other grant, and to refuse the removal of a tenant that has live (unexpired) grants (expired grants are deleted when the tenant is removed). A port counts as removed if no rule has its endpoint, box and name after the change, so it keeps its grants if only its number changes. |
 | `credential` | `Boxes.Image` and `Boxes.AddFiles`. It observes changes to delete the credentials of boxes that are purged, and to refuse the removal of a tenant that has some. |
-| `secret` | Uses `Services.RestartService` when updating a secret. Observes changes to reject services referencing missing secrets and to block removing tenants that still have secrets. `conf` resolves `secret:<name>` to the file path. |
-| `panel` | Uses `Objects.Load`, `Boxes.List`, and `Services.ServiceUnits` to build the graph; `Firewall.Set` for routes; `Objects.Apply` for boxes and prefab services; and `Boxes.Start`, `Stop`, `Restart`, and `Services.RestartService` for unit actions. `panel.Admins` authenticates visitors, and `panel.Secrets` manages secrets (without it, the panel can't change services or secrets). `panel.Credentials` manages the credentials of boxes. `cmd/cradle` passes the service types. |
+| `secret` | Uses `Services.RestartService` when updating a secret. Observes changes to reject services referencing missing secrets or secrets that fail `TypeSetting.CheckFile`, and to block removing tenants that still have secrets. `conf` resolves `secret:<name>` to the file path. |
+| `panel` | Uses `Objects.Load`, `Boxes.List`, and `Services.ServiceUnits` to build the graph; `Firewall.Set` for routes; `Objects.Apply` for boxes and prefab services; and `Boxes.Start`, `Stop`, `Restart`, `Command`, and `Services.RestartService` for unit actions and the box shell. `panel.Admins` authenticates visitors, and `panel.Secrets` manages secrets (without it, the panel can't change services or secrets). `panel.Credentials` manages the credentials of boxes. `cmd/cradle` passes the service types. |
 | `metrics` | `Objects.Load` for the boxes' memory settings, `Boxes.Metrics`, `Boxes.Describe`, and the balloon. |
 | `export` | `Objects` for the box with its rules, `Boxes.Export` and `Boxes.Import`, and a list of `export.Part` for what other plugins have. The chain fills the list. So far, only `credential` is a part. |
 

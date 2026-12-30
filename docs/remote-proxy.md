@@ -20,7 +20,7 @@ cradle routes                                                    # every URL
 
 - Without `--endpoint`, `expose`, `token create` and `grant add` use the first endpoint of the daemon, and `unexpose` uses all of them.
 - A token is valid only at the endpoints that it has grants for. The daemon gives each proxy only the ports, grants and token hashes of its endpoint.
-- In `/run/cyac/box.json`, the `host` and `url` of a port are of the first endpoint that isn't under `.internal`.
+- In `/run/cyac/box.json`, the `host` and `url` of a port are of the first endpoint that isn't under `.internal` (when exposed at more than one endpoint, `hosts` and `urls` list all of them in that order).
 - The [page for approving access requests](networking-and-services.md#access-requests) and the [admin panel](admin-panel.md) are at the endpoint of the daemon's `--pages`, or of `services.cradle.pages`, which is `local` by default. A host that has only relays has neither unless you set it. The daemon trusts that endpoint's proxy for user identity, so only use a proxy you trust.
 - URLs are shown also while the relay isn't connected. `journalctl -u cradle-relay-<name>` on the home host and `journalctl -u cradle-proxy` on the VPS show the connections.
 
@@ -72,6 +72,7 @@ This adds the endpoint `public` and the unit `cradle-relay-public.service`.
 - Each peer needs a root domain of its own. No root domain of a proxy may be below another one.
 - A VPS with `services.cradle.enable = true` and `proxy.domain` serves its own boxes at that domain, beside the sites.
 - If the VPS serves HTTPS on another port than **443**, set `httpsPort` of the relay to it.
+- Each relay keeps `sessions` connections open (default **2**, `--sessions` on `cradle-proxy relay`).
 
 Without NixOS, the same is:
 

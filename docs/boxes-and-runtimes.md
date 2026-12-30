@@ -29,11 +29,12 @@ On every start, `cradle` writes `/etc/machine-id` (kept across reseeds), `/etc/s
 
 Unless `Root=keep` or the image label `cyac.nullvoid.space/root=keep` is set (or `Image=` is unset), `cradle` checks on start whether `Image=` resolves to a different digest:
 
-- On start, `cradle` checks whether `Image=` changed or its registry tag moved (with a **5-second** timeout).
+- On start, `cradle` checks whether `Image=` changed or its registry tag moved. The tag check has a **5-second** timeout.
 - When the digest differs, `cradle` clones the new image to `new`, copies SSH host keys from the old root, and swaps it with `zfs rename`.
 - The previous root remains at `prev` (and `prev.json`) until the next reseed.
 - While `prev` holds data not yet copied to the box's volumes, a start does not reseed. A changed `Image=` takes effect on the first start after the copy succeeds.
-- If the registry check times out or reseeding fails, the box starts on its existing disk and logs the error.
+- If the tag check fails, or the tag moved but reseeding fails before the swap, `cradle` logs the error and the box starts on its existing disk.
+- If `Image=` changed, or you ran `cradle reseed`, a failed reseed makes the start fail.
 - Removing `Image=` keeps the existing disk.
 
 `cradle reseed [--force [--destructive]] <name>` writes `reseed` in the box's dataset and calls `systemctl try-restart`:
@@ -56,7 +57,7 @@ Box volumes combine image `VOLUME` entries and `Volume=` keys.
 - Volume lists only grow. To remove a volume, delete its path from `kept_volumes` in `/var/lib/cradle/disks/<name>/image.json` and remove its directory from the data disk.
 - A volume path must be absolute and must not be `/`. `cradle-init` mounts volumes before it writes the network config, so a volume can be mounted over `/etc`.
 
-Increasing `DiskSize=` grows the root zvol on the next start, and grows the data zvol if `DataSize=` is unset. Neither disk shrinks. For the root disk, the VM grows its own filesystem (`x-systemd.growfs` or `resize2fs /dev/vda`). For the data disk, the host runs an offline `e2fsck -fp` and `resize2fs` on start.
+Increasing `DiskSize=` grows the root zvol on the next start, and grows the data zvol if `DataSize=` is unset. Neither disk shrinks. `cradle` doesn't grow the root disk's filesystem. The guest must do it, with `x-systemd.growfs` in the image's `/etc/fstab` or by running `resize2fs /dev/vda`. For the data disk, the host runs an offline `e2fsck -fp` and `resize2fs` on start.
 
 ## Export, Import, Clone, and Rename
 
@@ -71,7 +72,7 @@ Increasing `DiskSize=` grows the root zvol on the next start, and grows the data
 | `box/00000000`, ... | Its dataset's own files (`image.json` and the rest) as `zfs send`, in chunks of 4 MiB. `cat box/*` puts the stream back together. |
 | `disk/<disk>/00000000`, ... | Each of its disks (`root`, `data`, `prev`) as a full `zfs send`, chunked the same way. |
 
-The box's address and the grants for it do not go in the file. An imported box gets a new address, and its tokens are created again. A running box can be exported: its disks are snapshotted together, as if its power was cut at that moment. Every disk goes in the file in full, including one cloned from an image.
+The box's address and the grants for it do not go in the file. An imported box gets a new address, and you create its tokens again. A running box can be exported: its disks are snapshotted together, as if its power was cut at that moment. Every disk goes in the file in full, including one cloned from an image.
 
 `cradle import` names the box `--name`, or by default the name it was exported under. The name can be in any tenant that exists on the host. The import refuses a name that a box already uses, or that still has credentials. It refuses settings that are not valid on this host, for example one whose `Network=` the tenant doesn't have, before it receives the disks. If the credentials can't be saved, the box is still imported, and the command says so. `--machine-id` and `--host-keys` take `keep` (the default) or `new`. `new` gives the box its own machine ID, or removes its SSH host keys from `/etc/ssh` so that sshd creates new ones on the next boot. If the box's `/etc/hostname` still holds its old name, the import removes it and `/etc/hosts`, and the next start writes both for the new name.
 
@@ -127,8 +128,8 @@ Every box is a Cloud Hypervisor VM. This needs `/dev/kvm`, `cloud-hypervisor`, `
 
 ## cradle-init, Shell, Console, and Power Management
 
-- **cradle-init**: Each VM boots a fresh initramfs with the static `cradle-init` binary and box config. `/init` mounts `/dev/vda`, `/dev/vdb` volumes, `/dev`, `/dev/pts`, `/proc`, `/sys`, and `/run`. It copies itself to `/run/cyac/init` and its config to `/run/cyac/config.json`, writes network config, and switches root. It then starts the guest agent on vsock port **52** (one HTTP server with `GET /metrics`, `PUT`/`DELETE /files`, `POST /poweroff`, `POST /dial` upgrading to a raw TCP stream for the proxy, and `GET /exec` upgrading to a WebSocket for PTY exec) and runs the workload.
-- **Exec (`cradle exec [--root] <box> [<cmd>...]`)**: Opens a PTY inside the box via the host-only vsock agent. The default command is `/bin/bash -l`. If the image sets `cyac.nullvoid.space/login-user` or `exe.dev/login-user`, `cradle` runs the command as that user via `runuser --pty -l`; `--root` skips this. `TERM` is forwarded.
+- **cradle-init**: Each VM boots a fresh initramfs with the static `cradle-init` binary and box config. `/init` mounts `/dev/vda`, `/dev/vdb` volumes, `/dev`, `/dev/pts`, `/proc`, `/sys`, and `/run`. It copies itself to `/run/cyac/init` and its config to `/run/cyac/config.json`, writes network config, and switches root. It then starts the guest agent on vsock port **52** (one HTTP server with `GET /metrics`, `PUT`/`DELETE /files`, `POST /poweroff`, `POST /dial` upgrading to a raw TCP stream for the proxy, and `GET /exec` upgrading to a WebSocket for PTY exec) and runs the workload. In `command` and `pause` modes, `cradle-init` restarts the agent with backoff if it fails to start or exits.
+- **Exec (`cradle exec` / `cradle shell [--root] <box> [<cmd>...]`)**: Opens a PTY inside the box via the host-only vsock agent. The default command is `/bin/bash -l`. If the image sets `cyac.nullvoid.space/login-user` or `exe.dev/login-user`, `cradle` runs the command as that user via `runuser --pty -l`; `--root` skips this. `TERM` is forwarded.
 - **Metrics and memory ballooning**: The daemon asks every running VM's agent every **10 seconds** (`GET /metrics` on vsock port **52**) for its 1/5/15 minute load averages, `MemTotal` and `MemAvailable` from `/proc/meminfo`, and the size and unprivileged free space (df's Avail) of its root disk and, if it has volumes, its data disk. It keeps the last answer, which `cradle ls` shows (1-minute load, % memory available, % root and data disk free). A VM whose agent hasn't answered for **30 seconds**, counted from the start of its run or its last answer, is logged and listed as `unresponsive`: its guest hangs or is too busy to answer. The guest agent sets its own `oom_score_adj` to `-1000` (resetting exec'd children to `0`) so the OOM killer spares it. Cloud Hypervisor VMs boot with `--balloon size=0,deflate_on_oom=on,free_page_reporting=on`: free guest pages are returned to the host automatically, and on each metrics tick the daemon adjusts `desired_balloon` via `vm.resize` — inflating gradually when idle down to `MemoryMin=` (default `min(Memory, max(256M, Memory/4))`) and deflating aggressively when `MemAvailable` drops or if the agent stops answering. The numbers are the guest's own: the daemon rejects only answers that don't add up (more free than total, negative load, over **64 KiB**).
 - **Console (`cradle console <box>`)**: Appends serial output to `/var/lib/cradle/logs/<name>.console.log` without rotation. `cradle console` streams the last **16 KiB** and attaches interactively (`Ctrl-]` or `Enter ~ .` detaches). For a stopped box, it prints a notice, shows the last **16 KiB**, and polls every **200ms** until detached.
 - **Reboots and stops**: A guest reboot resets the VM in place while Cloud Hypervisor keeps running. A guest ACPI poweroff ends the VM and its unit. Stopping a VM (`cradle stop`) calls `POST /poweroff` on the guest agent (`SIGRTMIN+4` to PID 1) every **500 ms** until the VM ends, because a guest that is still booting can miss it. It also triggers the ACPI power button once, and sends `SIGKILL` after **30 seconds**. In `command` mode, `cradle-init` sends `SIGTERM` to the child and `SIGKILL` after **10 seconds**. `cradle kill` ends Cloud Hypervisor at once with `SIGKILL`, also during a `cradle stop`, so the guest loses what it hasn't written to its disks. Guest kernels boot without `panic=`, so panics halt instead of looping.
@@ -137,18 +138,18 @@ Every box is a Cloud Hypervisor VM. This needs `/dev/kvm`, `cloud-hypervisor`, `
 
 ### Box Info (`/run/cyac/box.json`)
 
-The daemon syncs `/run/cyac/box.json` inside each running box on start, within **5 seconds** of `expose`/`unexpose`, and every minute:
+The daemon syncs `/run/cyac/box.json` inside each running box within **5 seconds** of start, immediately on `expose`/`unexpose`, and every minute even if unchanged:
 
 ```json
 {"name":"dev","tenant":"default","domain":"example.com","internal":"dev.cyac.internal",
  "ports":{"pi":{"port":8787,"host":"pi.dev.example.com","url":"https://pi.dev.example.com/"}}}
 ```
 
-The file contains no tokens. `ports` is empty until ports are exposed.
+The file contains no tokens. `ports` is empty until ports are exposed. When a port is exposed at more than one endpoint, its entry also includes `hosts` and `urls` listing all of them.
 
 ### Credentials
 
-Images request credentials via labels named `cyac.nullvoid.space/credential.<name>` (for example, `exeuntu` requests `ssh-authorized-keys` and `tailscale-authkey`). Maximum size per credential is **64 KiB**.
+Images request credentials via labels named `cyac.nullvoid.space/credential.<name>` (for example, `exeuntu` requests `ssh-authorized-keys` and `tailscale-authkey`; an optional label value describes the credential in `cradle credential ls <box>` and the admin panel). Maximum size per credential is **64 KiB**.
 
 Credentials are stored at `/var/lib/cradle/credentials/<tenant>/tenant/<name>` or `/var/lib/cradle/credentials/<tenant>/box/<box>/<name>` (directories **0700**, files **0600**). Box scope overrides tenant scope.
 
@@ -159,4 +160,4 @@ cradle credential ls dev
 cradle credential rm dev ssh-authorized-keys
 ```
 
-`<file>` defaults to stdin (`-`). The daemon writes requested credentials to `/run/cyac/credentials/<name>` (directory **0700**, files **0600**, root-owned) via the guest agent's HTTP file API. It updates or removes them on the same schedule as `box.json`. Images without matching labels receive nothing.
+`<file>` defaults to stdin (`-`). The daemon writes requested credentials to `/run/cyac/credentials/<name>` (directory **0700**, files **0600**, root-owned) via the guest agent's HTTP file API. It updates or removes them on the same schedule as `box.json`. Images without matching labels receive nothing. Credentials kept after `cradle rm` (without `--purge`) can still be removed with `cradle credential rm <box> <name>`.

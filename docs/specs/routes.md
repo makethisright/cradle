@@ -62,8 +62,9 @@ Route=default service:direct
 - a cycle of services;
 - a `default` route to a service that is not an exit;
 - two services with the same `Unit=`, in any tenant;
-- `Kind=direct` with `Unit=`, `Exit=` or `Route=`;
+- `Kind=direct` with `Type=`, `Unit=`, `Exit=` or `Route=`;
 - any other service without `Unit=` or `Type=`, or with both;
+- `Exit=` with `Type=`;
 - `DNS=` on a service that is not an exit.
 
 ### No route means no access
@@ -130,7 +131,9 @@ A service must not depend on local state, so that a restart is always safe.
 | `cradle-router@<tenant>` | Creates the tenant's router, with every policy rule and an `unreachable` route in every exit's table. `Wants=cradle-attach@` for every service that a route leads to, so a router that was stopped gets its routes back. |
 | `cradle-dns@<tenant>` | Runs the tenant's resolver in the router. Active once it answers queries. |
 | `cradle-map@<tenant>` | Runs the helper that installs mappings (see [Resolver](#resolver)). |
+| `cradle-egress@<tenant>` | Runs the egress audit helper on the host network (see [Egress Audit](egress-audit.md)). |
 | `cradle-netns@<service>` | Creates the namespace, its link to the router, its `resolv.conf` and its firewall. `Wants=` and `After=` the router. |
+| `cradle-service@<service>` | Runs the prefab of a service with `Type=`. |
 | `<Unit=>` | Runs the service, or creates the exit interface and stays active (`RemainAfterExit=yes`). |
 | `cradle-attach@<service>` | Adds the route to the service in the router, and the route to the exit interface in the service's namespace. `BindsTo=` and `After=` every `Unit=` of the service. `PartOf=` and `After=` the router, so a router restart adds the routes again. |
 
@@ -154,13 +157,15 @@ A service that needs setup privileges uses two `Unit=` lines: a oneshot that cre
 
 The injector is a static host binary. `Type=inject` runs it in a unit that the daemon writes, with the sandbox that `cradle-dns@` has. [Networking, DNS, and Services](../networking-and-services.md#inject) explains how to use it, and [Core and Plugins](separable-features.md#service-types) how types work.
 
-`cradle-inject` sends its DNS queries to the service's default gateway on port 53, which is the router's resolver, or to `-dns`. It ignores the nameservers in `/etc/resolv.conf`, so it keeps working when [the file is the host's](#the-unit).
+`cradle-inject` uses Go's resolver to send its DNS queries to the service's default gateway on port 53, which is the router's resolver, or to `-dns`. It ignores the nameservers and search domains in `/etc/resolv.conf` (while `/etc/hosts` still applies), so it keeps working when [the file is the host's](#the-unit).
 
 The box uses `http://nanogpt.cyac.internal` as its base URL. The key comes from `LoadCredential=` and never enters the credential store that boxes read from.
 
 A public name can also be routed to an injector, but plain HTTP makes this unsafe as a default. If the box moves to a network without that route, `http://api.nano-gpt.com` sends its requests unencrypted over the internet. A `cyac.internal` name fails instead.
 
 ### WireGuard
+
+`Type=wireguard` runs `cradle-wg` as a prefab exit on `wg0` (see [WireGuard](../networking-and-services.md#wireguard)). To manage your own systemd unit instead:
 
 ```ini
 # mullvad.service
@@ -177,7 +182,7 @@ CapabilityBoundingSet=CAP_NET_ADMIN
 
 `cradle-wg` is the current `wg-quick` parser as a small binary. It creates `wg0` inside the service's namespace, so the encrypted packets follow the service's own routes. WireGuard inside WireGuard is therefore one more route. It logs and ignores `DNS=` in the file: the resolver uses `DNS=` from the `service`.
 
-Each tenant that uses WireGuard has its own service, unit and key. Two interfaces must not use the same key: the peer keeps one endpoint per key, so they would interrupt each other. `cradle` doesn't read the key and can't detect this.
+Each tenant that uses WireGuard has its own service, unit and key. Two interfaces must not use the same key: the peer keeps one endpoint per key, so they would interrupt each other. `cradle` checks the format of a key in a secret, but doesn't compare keys, so it doesn't detect this.
 
 An endpoint on a private address doesn't work through `direct`, which drops private ranges.
 
