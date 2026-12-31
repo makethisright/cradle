@@ -313,18 +313,6 @@ func zfsCreateFake(t *testing.T, stateDir, ds string, props map[string]string) {
 	}
 }
 
-func zfsReadPropFake(t *testing.T, stateDir, ds, prop string) (string, bool) {
-	t.Helper()
-	b, err := os.ReadFile(filepath.Join(stateDir, ds+".props", prop))
-	if os.IsNotExist(err) {
-		return "", false
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(b), true
-}
-
 func TestImagesGet(t *testing.T) {
 	id := v1.Hash{Algorithm: "sha256", Hex: "abc123"}
 	vol, snap := "tank/images/abc123", "tank/images/abc123@base"
