@@ -137,10 +137,8 @@ func TestQualify(t *testing.T) {
 	}
 	e := h.env(t.TempDir())
 	stateDir := e.stateDir
-	for _, dir := range []string{stateDir, e.runDir} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		t.Fatal(err)
 	}
 	execSQL(t, filepath.Join(stateDir, "state.db"), `
 		CREATE TABLE tenants (name TEXT PRIMARY KEY) STRICT;
@@ -212,11 +210,11 @@ func TestQualify(t *testing.T) {
 		t.Fatal(err)
 	}
 	if want := []string{
-		"stop cradle-box@web.service cradle-network@dev.service",
+		"stop cradle-box@web.service cradle-network@dev.service cradle-router@default.service",
 		"rename tank/cradle/boxes/db tank/cradle/boxes/db.default",
 		"rename tank/cradle/boxes/web tank/cradle/boxes/web.default",
 		"rename tank/cradle/boxes/web tank/cradle/boxes/web.default",
-		"later cradle-box@web.default.service cradle-network@dev.default.service",
+		"later cradle-box@web.default.service cradle-network@dev.default.service cradle-router@default.service",
 	}; !slices.Equal(h.did, want) {
 		t.Errorf("did %q, want %q", h.did, want)
 	}

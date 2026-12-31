@@ -75,18 +75,25 @@ func bareUnit(unit string) (kind, name string, ok bool) {
 	return "", "", false // the others are named for a tenant
 }
 
-// stopBare stops the units with bare names. It first saves the names that those
-// that run will have in the file restart, unless an earlier try did.
+// stopBare stops the units with bare names, plus the default tenant's router
+// (so its helpers, especially cradle-egress@default, restart on the new binary
+// with qualified box table names). It first saves the names that those that
+// run will have in the file restart, unless an earlier try did.
 func stopBare(e *env, restart string) error {
 	entries, err := os.ReadDir(e.unitsDir)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
+	defaultRouter := units.Name(conf.KindRouter, conf.DefaultTenant)
 	var bare, renamed []string
 	for _, entry := range entries {
-		if kind, name, ok := bareUnit(entry.Name()); ok {
+		switch kind, name, ok := bareUnit(entry.Name()); {
+		case ok:
 			bare = append(bare, entry.Name())
 			renamed = append(renamed, units.Name(kind, qualified(name)))
+		case entry.Name() == defaultRouter:
+			bare = append(bare, defaultRouter)
+			renamed = append(renamed, defaultRouter)
 		}
 	}
 	states, err := e.states(bare...)
@@ -105,6 +112,9 @@ func stopBare(e *env, restart string) error {
 	if _, err := os.Stat(restart); errors.Is(err, fs.ErrNotExist) {
 		data, err := json.Marshal(again)
 		if err != nil {
+			return err
+		}
+		if err := os.MkdirAll(filepath.Dir(restart), 0o700); err != nil {
 			return err
 		}
 		if err := os.WriteFile(restart, data, 0o600); err != nil {
