@@ -1,7 +1,6 @@
 package run
 
 import (
-	"github.com/makethisright/cradle/internal/box"
 	"github.com/makethisright/cradle/internal/driver"
 )
 
@@ -16,16 +15,6 @@ func (r *Runner) Running(name string) (driver.Runtime, *driver.Machine) {
 		return nil, nil
 	}
 	return r.Runtime, m
-}
-
-// Image returns the image defaults saved when name's disk was
-// seeded, or nil before the first start.
-func (r *Runner) Image(name string) *box.Record {
-	b, err := loadImage(imagePath(r.store(), name))
-	if err != nil {
-		return nil
-	}
-	return b
 }
 
 // Console returns the paths of name's console log and input FIFO.

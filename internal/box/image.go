@@ -6,13 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"log"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
-	"syscall"
 	"time"
 
+	"github.com/google/go-containerregistry/pkg/crane"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 
 	"github.com/makethisright/cradle/internal/sh"
@@ -21,10 +22,10 @@ import (
 // Images is where images are kept unpacked, once per image ID, for every
 // kind of workload to clone its disk from:
 //
-//	<dataset>/<id>        the image's ext4 filesystem, as a sparse zvol
+//	<dataset>/<id>        the image's ext4 filesystem, as a sparse zvol; its
+//	                      property cradle:last_used is when it was last used
 //	<dataset>/<id>@base   its snapshot, which workload disks are cloned from
-//	<dir>/<id>.json       its defaults and when it was last used (Image)
-//	<dir>/<id>.lock       held while a workload is seeded from it
+//	<dir>/<id>.json       its Defaults
 //
 // <id> is the image ID, the digest of the image's config, without its
 // "sha256:". It names one platform's image, never a multi-platform index.
@@ -34,103 +35,190 @@ import (
 type Images struct {
 	Dir     string
 	Dataset string
+	// Locks has one for each image by its ID, held while a workload is seeded
+	// from it, so two seeded from a new image at once unpack it only once.
+	Locks *Locks
+	// Slots limits how many images are unpacked at once to its capacity; nil
+	// doesn't.
+	Slots chan struct{}
 }
 
 // Image is what <dir>/<id>.json holds.
 type Image struct {
 	Defaults
-	// LastUsed is when a workload was last seeded from the image.
-	LastUsed time.Time `json:"last_used"`
+	// LastUsed is only in files from before cradle:last_used.
+	LastUsed time.Time `json:"last_used,omitzero"`
 }
 
 func (i Images) volume(id v1.Hash) string   { return i.Dataset + "/" + id.Hex }
 func (i Images) snapshot(id v1.Hash) string { return i.volume(id) + "@base" }
 func (i Images) file(id v1.Hash) string     { return filepath.Join(i.Dir, id.Hex+".json") }
 
-// lock holds id's lock until the returned func is called, so two
-// workloads seeded from a new image at once unpack it only once.
-func (i Images) lock(ctx context.Context, id v1.Hash) (func(), error) {
-	if err := os.MkdirAll(i.Dir, 0o700); err != nil {
-		return nil, err
+// lock takes id's lock of i.Locks.
+func (i Images) lock(ctx context.Context, id v1.Hash) (unlock func(), err error) {
+	if unlock, ok := i.Locks.TryLock(id.Hex); ok {
+		return unlock, nil
 	}
-	f, err := os.OpenFile(filepath.Join(i.Dir, id.Hex+".lock"), os.O_RDWR|os.O_CREATE, 0o600)
-	if err != nil {
-		return nil, err
-	}
-	for {
-		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		if err == nil {
-			return func() { f.Close() }, nil
-		}
-		if err == syscall.EWOULDBLOCK {
-			err = ctx.Err()
-		}
-		if err != nil {
-			f.Close()
-			return nil, err
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
+	Logf(ctx, "waiting for image %s, which something else unpacks or clones", id)
+	return i.Locks.Lock(ctx, id.Hex)
 }
 
-// get returns id's record and its zvol size, unpacking img first if id
-// has none. The zvol and the file come and go together; one without the
-// other is a seed that died part way, or a state dir that lost its
-// files, and get leaves it be for someone to look at.
-func (i Images) get(ctx context.Context, img v1.Image, id v1.Hash) (*Image, int64, error) {
-	size, volErr := volsize(i.volume(id))
-	data, err := os.ReadFile(i.file(id))
-	switch {
-	case err == nil && volErr == nil:
-		var rec Image
-		return &rec, size, json.Unmarshal(data, &rec)
-	case err == nil:
-		return nil, 0, fmt.Errorf("%s exists but %s doesn't; remove the file to unpack the image again", i.file(id), i.volume(id))
-	case !errors.Is(err, os.ErrNotExist):
-		return nil, 0, err
-	case volErr == nil:
-		return nil, 0, fmt.Errorf("%s exists but %s doesn't; destroy the zvol (zfs destroy -r) to unpack the image again", i.volume(id), i.file(id))
+// Pull unpacks the image that ref names, unless it is there, so that a seed
+// from it only has to clone it.
+func (i Images) Pull(ctx context.Context, ref string) (err error) {
+	defer func() { err = withoutBody(ref, err) }()
+	img, err := pull(ref, crane.WithContext(ctx))
+	if err != nil {
+		return fmt.Errorf("pull %s: %w", ref, err)
+	}
+	id, err := img.ConfigName()
+	if err != nil {
+		return err
+	}
+	unlock, err := i.lock(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	_, _, err = i.get(ctx, img, id)
+	return err
+}
+
+// get returns the defaults and the zvol size of image id, unpacking img first
+// if it has to. An image is complete once its snapshot exists. Without one,
+// what is there is of an unpack that died, and starts over.
+func (i Images) get(ctx context.Context, img v1.Image, id v1.Hash) (Defaults, int64, error) {
+	vol := i.volume(id)
+	if ok, err := exists(vol); err != nil {
+		return Defaults{}, 0, err
+	} else if ok {
+		complete, err := exists(i.snapshot(id))
+		if err != nil {
+			return Defaults{}, 0, err
+		}
+		if complete {
+			rec, err := i.read(id)
+			if err == nil {
+				size, err := volsize(vol)
+				return rec.Defaults, size, err
+			}
+			if !errors.Is(err, os.ErrNotExist) {
+				return Defaults{}, 0, err
+			}
+			if cloned, cerr := i.cloned(id); cerr != nil {
+				return Defaults{}, 0, cerr
+			} else if cloned {
+				return Defaults{}, 0, fmt.Errorf("image %s has disks cloned from it, but its defaults are gone; restore them: %w", id, err)
+			}
+		}
+		Logf(ctx, "discarding %s, which isn't complete", vol)
+		if err := discard(vol); err != nil {
+			return Defaults{}, 0, err
+		}
 	}
 
-	log.Printf("unpacking image %s to %s", id, i.volume(id))
-	d, size, err := unpack(ctx, img, i.Dir, i.volume(id))
+	if i.Slots != nil {
+		select {
+		case i.Slots <- struct{}{}:
+			defer func() { <-i.Slots }()
+		case <-ctx.Done():
+			return Defaults{}, 0, ctx.Err()
+		}
+	}
+	if err := os.MkdirAll(i.Dir, 0o700); err != nil {
+		return Defaults{}, 0, err
+	}
+	Logf(ctx, "unpacking image %s to %s", id, vol)
+	d, size, err := unpack(ctx, img, i.Dir, vol)
 	if err != nil {
-		return nil, 0, err
+		return Defaults{}, 0, err
 	}
-	if err := sh.Run("zfs", "snapshot", i.snapshot(id)); err != nil {
-		return nil, 0, errors.Join(err, discard(i.volume(id)))
+	data, err := json.MarshalIndent(Image{Defaults: d}, "", "  ")
+	if err != nil {
+		return Defaults{}, 0, errors.Join(err, discard(vol))
 	}
-	// Written now, not once the workload's disk is made, so the image is
-	// complete even if that fails.
-	rec := &Image{Defaults: d}
-	return rec, size, i.used(id, rec)
+	// The snapshot comes last: it is what makes the image complete.
+	for _, step := range []func() error{
+		func() error { return WriteAtomic(i.file(id), data) },
+		func() error { return i.used(id) },
+		func() error { return sh.Run("zfs", "snapshot", i.snapshot(id)) },
+	} {
+		if err := step(); err != nil {
+			return Defaults{}, 0, errors.Join(err, discard(vol))
+		}
+	}
+	return d, size, nil
+}
+
+func (i Images) read(id v1.Hash) (*Image, error) {
+	data, err := os.ReadFile(i.file(id))
+	if err != nil {
+		return nil, err
+	}
+	var rec Image
+	if err := json.Unmarshal(data, &rec); err != nil {
+		return nil, fmt.Errorf("%s: %w", i.file(id), err)
+	}
+	return &rec, nil
 }
 
 // used records that a workload was just seeded from id, or, for a newly
-// unpacked image, that it is complete.
-func (i Images) used(id v1.Hash, rec *Image) error {
-	rec.LastUsed = time.Now().UTC()
-	data, err := json.MarshalIndent(rec, "", "  ")
+// unpacked image, that it is there.
+func (i Images) used(id v1.Hash) error {
+	return sh.Run("zfs", "set", propLastUsed+"="+time.Now().UTC().Format(time.RFC3339Nano), i.volume(id))
+}
+
+// lastUsed is when used was last called for id, or the zero time if it never was.
+func (i Images) lastUsed(id v1.Hash) (time.Time, error) {
+	raw, err := getProp(i.volume(id), propLastUsed)
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
-	if err := os.WriteFile(i.file(id)+".tmp", data, 0o600); err != nil {
-		return err
+	if raw != "" {
+		return time.Parse(time.RFC3339Nano, raw)
 	}
-	return os.Rename(i.file(id)+".tmp", i.file(id))
+	rec, err := i.read(id)
+	if errors.Is(err, os.ErrNotExist) {
+		return time.Time{}, nil
+	}
+	if err != nil {
+		return time.Time{}, err
+	}
+	return rec.LastUsed, nil
+}
+
+// cloned reports whether any disk is cloned from id.
+func (i Images) cloned(id v1.Hash) (bool, error) {
+	clones, err := sh.Output("zfs", "get", "-H", "-o", "value", "clones", i.snapshot(id))
+	return clones != "" && clones != "-", err
 }
 
 // Prune destroys each image that no workload was seeded from since
 // before and that no disk is cloned from, and returns their IDs. A
 // reseed's prev disk is a clone too: an image stays while one holds it.
+// It skips images in use, and removes what is left of incomplete ones.
 func (i Images) Prune(before time.Time) ([]string, error) {
+	if ok, err := exists(i.Dataset); err != nil || !ok {
+		return nil, err
+	}
+	out, err := sh.Output("zfs", "list", "-H", "-d", "1", "-t", "volume", "-o", "name", i.Dataset)
+	if err != nil {
+		return nil, err
+	}
 	files, err := filepath.Glob(filepath.Join(i.Dir, "*.json"))
 	if err != nil {
 		return nil, err
 	}
-	var pruned []string
+	hexes := map[string]bool{}
+	for _, vol := range strings.Fields(out) {
+		hexes[strings.TrimPrefix(vol, i.Dataset+"/")] = true
+	}
 	for _, f := range files {
-		id := v1.Hash{Algorithm: "sha256", Hex: strings.TrimSuffix(filepath.Base(f), ".json")}
+		hexes[strings.TrimSuffix(filepath.Base(f), ".json")] = true
+	}
+	var pruned []string
+	for _, hex := range slices.Sorted(maps.Keys(hexes)) {
+		id := v1.Hash{Algorithm: "sha256", Hex: hex}
 		ok, err := i.prune(id, before)
 		if err != nil {
 			return pruned, err
@@ -146,36 +234,36 @@ func (i Images) Prune(before time.Time) ([]string, error) {
 // workload seeded from it meanwhile has cloned it first or unpacks it
 // again after.
 func (i Images) prune(id v1.Hash, before time.Time) (bool, error) {
-	unlock, err := i.lock(context.Background(), id)
-	if err != nil {
-		return false, err
+	unlock, ok := i.Locks.TryLock(id.Hex)
+	if !ok {
+		return false, nil
 	}
 	defer unlock()
-	data, err := os.ReadFile(i.file(id))
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
+	if ok, err := exists(i.volume(id)); err != nil {
 		return false, err
-	}
-	var rec Image
-	if err := json.Unmarshal(data, &rec); err != nil {
-		return false, fmt.Errorf("%s: %w", i.file(id), err)
-	}
-	if !rec.LastUsed.Before(before) {
+	} else if !ok {
+		if err := os.Remove(i.file(id)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return false, err
+		}
 		return false, nil
 	}
-	clones, err := sh.Output("zfs", "get", "-H", "-o", "value", "clones", i.snapshot(id))
-	if err != nil {
+	if complete, err := exists(i.snapshot(id)); err != nil {
 		return false, err
-	}
-	if clones != "" && clones != "-" {
-		return false, nil
+	} else if complete {
+		if used, err := i.lastUsed(id); err != nil || !used.Before(before) {
+			return false, err
+		}
+		if cloned, err := i.cloned(id); err != nil || cloned {
+			return false, err
+		}
 	}
 	if err := sh.Run("zfs", "destroy", "-r", i.volume(id)); err != nil {
 		return false, err
 	}
-	return true, os.Remove(i.file(id))
+	if err := os.Remove(i.file(id)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return true, err
+	}
+	return true, nil
 }
 
 // treeSize is how big a disk the unpacked tree at dir needs.

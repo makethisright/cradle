@@ -2,7 +2,7 @@
 
 ## Daemon and CLI
 
-`cradle daemon` serves the HTTP-over-Unix-socket API (`internal/api`), keeps the [state](configuration.md) and writes the systemd units, manages grants, tokens and credentials, tracks supervisor states, and serves each endpoint's ports to its proxy. Every **5 seconds**, it syncs `/run/cyac/box.json` and credentials into running boxes, and starts the [MCP server](networking-and-services.md#access-requests) of boxes that have none. It locks `/var/lib/cradle`. A restart of the daemon leaves kernel state and running units untouched, so boxes stay running.
+`cradle daemon` serves the HTTP-over-Unix-socket API (`internal/api`), keeps the [state](configuration.md) and writes the systemd units, pulls images and prepares the disks of boxes, manages grants, tokens and credentials, tracks supervisor states, and serves each endpoint's ports to its proxy. Every **5 seconds**, it syncs `/run/cyac/box.json` and credentials into running boxes, and starts the [MCP server](networking-and-services.md#access-requests) of boxes that have none. It locks `/var/lib/cradle`. A restart of the daemon leaves kernel state and running units untouched, so boxes stay running.
 
 - **Daemon flags**:
   - `--endpoint <name>=https://<domain>[:<port>]`: serve exposed ports there (repeatable; the first is the default). Without one, boxes run, but no port can be exposed.
@@ -17,7 +17,7 @@
 
 ### Socket Permissions
 
-The API socket is created with mode **0600** (root only). Passing `--group <g>` sets ownership to `root:<g>` with mode **0660** (the NixOS module creates group `cradle`). The API has no per-request authentication except `PUT /v1/state/{kind}/{name}`, which checks `SO_PEERCRED` (`uid == 0`, else **403**). Group members have daemon access equivalent to root.
+The API socket is created with mode **0600** (root only). Passing `--group <g>` sets ownership to `root:<g>` with mode **0660** (the NixOS module creates group `cradle`). The API has no per-request authentication except `PUT /v1/state/{kind}/{name}` and `POST /v1/boxes/{name}/prepare`, which check `SO_PEERCRED` (`uid == 0`, else **403**). Group members have daemon access equivalent to root.
 
 Each endpoint has a socket of its own, `/run/cradle/links/<endpoint>.sock`, with only the ports, grants and token hashes of that endpoint. The NixOS module creates a group for each, `cradle-link-<endpoint>`, which only the unit of its proxy or relay is in.
 

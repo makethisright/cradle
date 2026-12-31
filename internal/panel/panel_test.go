@@ -87,8 +87,9 @@ func testPanel(t *testing.T, who admins) (*objects.Objects, *boxes.Boxes, http.H
 		return nil
 	})
 	secrets := secret.New(secret.Store{Dir: filepath.Join(dir, "secrets")}, objs, objs, echo, wireguard.Type)
-	image := filepath.Join(dir, "disks", "web", "image.json")
-	if err := errors.Join(os.MkdirAll(filepath.Dir(image), 0o700), os.WriteFile(image, []byte(`{"credentials": ["key", "other"], "credential_about": {"key": "<i>a key</i>"}}`), 0o600)); err != nil {
+	image, bin := filepath.Join(dir, "disks", "web", "image.json"), t.TempDir()
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	if err := errors.Join(os.WriteFile(filepath.Join(bin, "zfs"), []byte("#!/bin/sh\n"), 0o755), os.MkdirAll(filepath.Dir(image), 0o700), os.WriteFile(image, []byte(`{"credentials": ["key", "other"], "credential_about": {"key": "<i>a key</i>"}}`), 0o600)); err != nil {
 		t.Fatal(err)
 	}
 	creds := credential.New(credential.Store{Dir: filepath.Join(dir, "credentials")}, objs, bx)

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"log"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -26,8 +25,11 @@ import (
 // the old disk held is gone from the box. The new disk is made as new and
 // swapped in by renaming, so the old one is untouched until then, and it
 // stays as prev until the next reseed. The box must not be running.
-// save, called once the new disk is ready, writes b to NextRecord.
-func (s Store) Reseed(ctx context.Context, b *Record, sizeBytes int64, save func() error) error {
+//
+// b is Unfinished until the caller has removed the request for the reseed and
+// saved b again. A start that finds it so does that, and doesn't reseed twice.
+func (s Store) Reseed(ctx context.Context, b *Record, sizeBytes int64) error {
+	b.Unfinished = true
 	if err := s.Recover(b.Name); err != nil {
 		return err
 	}
@@ -37,13 +39,9 @@ func (s Store) Reseed(ctx context.Context, b *Record, sizeBytes int64, save func
 		s.Destroy(b.Name, next)
 		return err
 	}
-	log.Printf("carrying the SSH host keys over to %s", nextVol)
+	Logf(ctx, "carrying the SSH host keys over to %s", nextVol)
 	if err := s.mounted(b.Name, func(dirs []string) error { return carryFiles(dirs[0], dirs[1]) },
 		mount{device(root), "ro"}, mount{device(nextVol), "rw"}); err != nil {
-		s.Destroy(b.Name, next)
-		return err
-	}
-	if err := save(); err != nil {
 		s.Destroy(b.Name, next)
 		return err
 	}
@@ -53,21 +51,21 @@ func (s Store) Reseed(ctx context.Context, b *Record, sizeBytes int64, save func
 	if err := rename(root, prev); err != nil {
 		return err
 	}
-	log.Printf("replaced %s; the old disk is %s until the next reseed", root, prev)
+	Logf(ctx, "replaced %s; the old disk is %s until the next reseed", root, prev)
 	return rename(nextVol, root)
 }
 
-// Recover cleans up after a reseed of name that died: it destroys a new
-// disk, and if the root disk was already renamed to prev but the new one
-// never took its name, renames it back. The box is then as it was before
-// the reseed. NextRecord is removed before the new disk is, so if it is
-// there afterwards, the new disk did take the root disk's name.
+// Recover cleans up after a seed or reseed of name that died: it destroys a
+// new disk, and if the root disk was already renamed to prev but the new one
+// never took its name, renames it back. The box is then as it was before.
 func (s Store) Recover(name string) error {
 	vol := s.volume(name, next)
 	if ok, err := exists(vol); err != nil {
 		return err
 	} else if ok {
-		if err := os.Remove(s.NextRecord(name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		// Versions without cradle:record kept new's in next.json. It goes
+		// first: if it is there without a new disk, that became root.
+		if err := os.Remove(filepath.Join(s.Files(name), "next.json")); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 		if err := sh.Run("zfs", "destroy", vol); err != nil {

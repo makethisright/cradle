@@ -46,7 +46,7 @@ Once after each boot, the daemon starts `cradle.target`, which starts every box 
 
 If the daemon can't write or load the units at start, it logs the error and still serves the API. The next change tries again.
 
-The units that run `cradle run start` have `Wants=` and `After=cradle.service`. The command asks the daemon for the configuration and the leases (`GET /v1/units/{kind}/{name}`). If the daemon doesn't answer, it retries for **30 seconds**. `cradle run stop` doesn't need the daemon.
+The units that run `cradle run start` have `Wants=` and `After=cradle.service`. The command asks the daemon for the configuration and the leases (`GET /v1/units/{kind}/{name}`). For a box, it then asks the daemon to prepare the disks (`POST /v1/boxes/{name}/prepare`). If the daemon doesn't answer, it retries for **30 seconds**. `cradle run stop` doesn't need the daemon.
 
 An object that can't be used has a unit that fails with the reason. `cradle ls`, `cradle network ls` and `cradle service ls` print the reason too.
 

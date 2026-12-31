@@ -1,8 +1,10 @@
 package run
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -27,22 +29,21 @@ type Export struct {
 // ExportBox snapshots box name's dataset (its disks, image record and
 // reseed state) for sending. Close destroys the snapshot.
 func (r *Runner) ExportBox(name string) (*Export, error) {
-	st := r.store()
-	if _, err := loadImage(imagePath(st, name)); err != nil {
-		return nil, fmt.Errorf("%s has no disk yet: %w", name, err)
-	}
-	// The new disk isn't exported, so an import couldn't tell whether it was swapped in.
-	if pending, err := reseedPending(st, name); err != nil {
-		return nil, err
-	} else if pending {
-		return nil, fmt.Errorf("a reseed of %s hasn't finished; start it first", name)
-	}
-	snap := "cradle-export-" + strconv.FormatInt(time.Now().UnixNano(), 10)
-	disks, err := st.Snapshot(name, snap)
+	var e *Export
+	err := r.edit(name, func(st box.Store, b *box.Record) error {
+		// zfs send leaves out the properties, so an import reads image.json.
+		if err := saveCopy(st, b); err != nil {
+			return err
+		}
+		snap := "cradle-export-" + strconv.FormatInt(time.Now().UnixNano(), 10)
+		disks, err := st.Snapshot(name, snap)
+		e = &Export{st: st, name: name, Snap: snap, disks: disks}
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
-	return &Export{st: st, name: name, Snap: snap, disks: disks}, nil
+	return e, nil
 }
 
 // Each calls fn with each stream of the export, in the order ImportBox
@@ -72,12 +73,10 @@ type Identity struct {
 	NewHostKeys bool
 }
 
-// Import receives an export's streams into box name's dataset, which
-// must not exist yet. If anything fails once it was made, Abort destroys
-// it.
 // Import receives a box's dataset into a temporary staging name and renames it
 // into place on Finish, so Abort never destroys an existing dataset of name.
 type Import struct {
+	run       *Runner
 	st        box.Store
 	name      string
 	stage     string
@@ -96,7 +95,7 @@ func (r *Runner) ImportBox(name string) (*Import, error) {
 	if _, err := rand.Read(b[:]); err != nil {
 		return nil, err
 	}
-	return &Import{st: st, name: name, stage: name + ".import-" + hex.EncodeToString(b[:])}, nil
+	return &Import{run: r, st: st, name: name, stage: name + ".import-" + hex.EncodeToString(b[:])}, nil
 }
 
 // Receive takes one of the streams Export.Each gave.
@@ -119,6 +118,11 @@ func (i *Import) Finish(snap string, id Identity) error {
 	if !i.created {
 		return fmt.Errorf("the export has no dataset for %s", i.name)
 	}
+	unlock, err := i.run.lock(context.Background(), i.name)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	st, stage, name := i.st, i.stage, i.name
 	if err := st.DropSnapshot(stage, snap); err != nil {
 		return err
@@ -136,23 +140,33 @@ func (i *Import) Finish(snap string, id Identity) error {
 		if !e.Type().IsRegular() {
 			return fmt.Errorf("the export's %s isn't a regular file", e.Name())
 		}
-		if e.Name() == filepath.Base(st.NextRecord(stage)) {
+		if e.Name() == filepath.Base(nextPath(st, stage)) {
 			return errors.New("the box was exported during a reseed; start it and export it again")
 		}
 	}
 	if !st.Exists(stage, box.Root) {
 		return fmt.Errorf("the export has no root disk for %s", name)
 	}
-	path := imagePath(st, stage)
-	b, err := loadImage(path)
+	b, err := box.LoadRecord(st.ImagePath(stage))
 	if err != nil {
 		return err
 	}
-	b.Name = name
+	b.Unfinished, b.FillFrom = false, ""
 	if id.NewMachineID {
 		b.MachineID = box.NewMachineID()
 	}
-	if err := saveImage(path, b); err != nil {
+	// diskState omits Name, so set cradle:record and its files on stage before
+	// renaming; image.json carries the final box name.
+	b.Name = stage
+	if err := st.SetRecord(b); err != nil {
+		return err
+	}
+	b.Name = name
+	data, err := json.MarshalIndent(b, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := box.WriteAtomic(st.ImagePath(stage), data); err != nil {
 		return err
 	}
 	oldHost := conf.NameOf(id.From)
@@ -183,8 +197,5 @@ func (i *Import) Abort() error {
 	if i.committed {
 		target = i.name
 	}
-	if ok, err := i.st.HasDataset(target); err != nil || !ok {
-		return err
-	}
-	return i.st.DestroyAll(target)
+	return i.run.DestroyDisks(target)
 }

@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -30,6 +31,7 @@ import (
 
 	"github.com/makethisright/cradle/internal/agent"
 	"github.com/makethisright/cradle/internal/api"
+	"github.com/makethisright/cradle/internal/box"
 	"github.com/makethisright/cradle/internal/client"
 	"github.com/makethisright/cradle/internal/conf"
 	"github.com/makethisright/cradle/internal/dns"
@@ -192,6 +194,9 @@ func runUnit(args []string) error {
 		Load: func(ctx context.Context, kind, name string) (*conf.Config, error) {
 			return loadUnit(ctx, c, kind, name)
 		},
+		Prepare: func(ctx context.Context, name string, op func(string)) (*box.Record, error) {
+			return prepareBox(ctx, apiClient(), name, op)
+		},
 		Report: func(kind, name string, st api.State) error {
 			return c.Do("PUT", "/v1/state/"+kind+"/"+name, st, nil)
 		},
@@ -209,23 +214,56 @@ func runUnit(args []string) error {
 	return errors.New("usage: cradle run start|stop|reload <kind> <name>")
 }
 
-// loadUnit asks the daemon for the objects to start kind/name with. The
-// daemon may be restarting, so it gets 30 seconds to answer.
+// loadUnit asks the daemon for the objects to start kind/name with.
 func loadUnit(ctx context.Context, c *client.Client, kind, name string) (*conf.Config, error) {
+	var out conf.Config
+	err := askDaemon(ctx, func() error {
+		return c.Do("GET", "/v1/units/"+url.PathEscape(kind)+"/"+url.PathEscape(name), nil, &out)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// prepareBox has the daemon ready the disks of box name, and logs what it does.
+func prepareBox(ctx context.Context, c *client.Client, name string, op func(string)) (*box.Record, error) {
+	var out box.Record
+	err := askDaemon(ctx, func() error {
+		data, err := c.Prepare(ctx, name, func(p api.Prepare) {
+			if p.Op != "" {
+				op(p.Op)
+			}
+			if p.Log != "" {
+				log.Print(p.Log)
+			}
+		})
+		if err != nil {
+			return err
+		}
+		return json.Unmarshal(data, &out)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// askDaemon calls ask until the daemon answers. It may be restarting, so it
+// gets 30 seconds from the start, or from when it cut off an answer.
+func askDaemon(ctx context.Context, ask func() error) error {
 	deadline := time.Now().Add(30 * time.Second)
 	for {
-		var out conf.Config
-		err := c.Do("GET", "/v1/units/"+url.PathEscape(kind)+"/"+url.PathEscape(name), nil, &out)
-		if err == nil {
-			return &out, nil
+		err := ask()
+		if errors.Is(err, client.ErrCutOff) {
+			deadline = time.Now().Add(30 * time.Second)
 		}
-		var unreachable *url.Error // rather than the daemon's answer
-		if !errors.As(err, &unreachable) || time.Now().After(deadline) {
-			return nil, err
+		if err == nil || !client.Unreachable(err) || time.Now().After(deadline) {
+			return err
 		}
 		select {
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return ctx.Err()
 		case <-time.After(500 * time.Millisecond):
 		}
 	}
