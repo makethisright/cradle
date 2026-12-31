@@ -67,8 +67,8 @@ func daemonCore() fx.Option {
 	)
 }
 
-// pullImages has pull get the image of each new box in the background. If that
-// fails, the box's first start tries again and reports the error.
+// pullImages pulls each newly added box's image in the background. If a pull
+// fails, the box's first start retries it and reports the error.
 func pullImages(pull func(*conf.Box) error) core.Observer {
 	return core.Observer{Changed: func(ev *core.Event) error {
 		for name, b := range ev.After.Config.Boxes {
@@ -77,7 +77,7 @@ func pullImages(pull func(*conf.Box) error) core.Observer {
 			}
 			go func() {
 				if err := pull(b); err != nil {
-					slog.Warn("pulling the image of a new box", "box", name, "error", err)
+					slog.Warn("background image pull failed", "box", name, "error", err)
 				}
 			}()
 		}
@@ -159,8 +159,8 @@ func daemon(o daemonOptions) error {
 	}
 	close(done)
 
-	// Boxes are their units' business; they outlive the daemon. One that waits
-	// for its disks asks the next daemon.
+	// Boxes are their units' business; they outlive the daemon. A box waiting
+	// for its disks to be prepared will retry with the next daemon.
 	sig := <-stopped
 	slog.Info("exiting", "signal", sig.Signal)
 	rn.Close()

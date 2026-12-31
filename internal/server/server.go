@@ -123,8 +123,8 @@ func (s *Server) report(r *http.Request) (any, error) {
 	return nil, nil
 }
 
-// prepare readies the disks of a box for its supervisor, which waits for the
-// last line of the answer (see api.Prepare). The work stops if it hangs up.
+// prepare readies a box's disks for its supervisor, streaming api.Prepare events
+// until the final Record or Error. Disconnecting cancels the work.
 func (s *Server) prepare(w http.ResponseWriter, r *http.Request) {
 	if err := fromRoot(r); err != nil {
 		httpapi.Reply(w, nil, err)
@@ -151,7 +151,7 @@ func (s *Server) prepare(w http.ResponseWriter, r *http.Request) {
 	ctx := box.WithLog(r.Context(), func(line string) { send(api.Prepare{Log: line}) })
 	rec, err := s.Run.PrepareBox(ctx, b, func(op string) { send(api.Prepare{Op: op}) })
 	if errors.Is(err, run.ErrClosing) {
-		panic(http.ErrAbortHandler) // ends the answer without a last line
+		panic(http.ErrAbortHandler) // end the stream without a final event
 	}
 	var data []byte
 	if err == nil {
@@ -164,7 +164,7 @@ func (s *Server) prepare(w http.ResponseWriter, r *http.Request) {
 	send(api.Prepare{Record: data})
 }
 
-// fromRoot fails unless root's process made the request.
+// fromRoot fails unless the peer process is running as root.
 func fromRoot(r *http.Request) error {
 	if uid, ok := r.Context().Value(peerUID{}).(uint32); !ok || uid != 0 {
 		return httpapi.Error{Code: http.StatusForbidden, Err: errors.New("only root's supervisors can do this")}

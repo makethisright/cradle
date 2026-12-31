@@ -35,11 +35,10 @@ import (
 type Images struct {
 	Dir     string
 	Dataset string
-	// Locks has one for each image by its ID, held while a workload is seeded
-	// from it, so two seeded from a new image at once unpack it only once.
+	// Locks serializes operations per image ID so concurrent seeds of the same
+	// new image unpack it only once.
 	Locks *Locks
-	// Slots limits how many images are unpacked at once to its capacity; nil
-	// doesn't.
+	// Slots limits concurrent image unpacks to its capacity; nil means unlimited.
 	Slots chan struct{}
 }
 
@@ -54,17 +53,17 @@ func (i Images) volume(id v1.Hash) string   { return i.Dataset + "/" + id.Hex }
 func (i Images) snapshot(id v1.Hash) string { return i.volume(id) + "@base" }
 func (i Images) file(id v1.Hash) string     { return filepath.Join(i.Dir, id.Hex+".json") }
 
-// lock takes id's lock of i.Locks.
+// lock acquires the per-image lock for id.
 func (i Images) lock(ctx context.Context, id v1.Hash) (unlock func(), err error) {
 	if unlock, ok := i.Locks.TryLock(id.Hex); ok {
 		return unlock, nil
 	}
-	Logf(ctx, "waiting for image %s, which something else unpacks or clones", id)
+	Logf(ctx, "waiting for image %s, currently being unpacked or cloned", id)
 	return i.Locks.Lock(ctx, id.Hex)
 }
 
-// Pull unpacks the image that ref names, unless it is there, so that a seed
-// from it only has to clone it.
+// Pull downloads and unpacks ref if it is not already cached, so a later seed
+// only has to clone it.
 func (i Images) Pull(ctx context.Context, ref string) (err error) {
 	defer func() { err = withoutBody(ref, err) }()
 	img, err := pull(ref, crane.WithContext(ctx))
@@ -84,9 +83,9 @@ func (i Images) Pull(ctx context.Context, ref string) (err error) {
 	return err
 }
 
-// get returns the defaults and the zvol size of image id, unpacking img first
-// if it has to. An image is complete once its snapshot exists. Without one,
-// what is there is of an unpack that died, and starts over.
+// get returns the defaults and zvol size of image id, unpacking img first if
+// needed. An image is complete once its @base snapshot exists; without it, any
+// existing zvol is from an interrupted unpack and is discarded.
 func (i Images) get(ctx context.Context, img v1.Image, id v1.Hash) (Defaults, int64, error) {
 	vol := i.volume(id)
 	if ok, err := exists(vol); err != nil {
@@ -111,7 +110,7 @@ func (i Images) get(ctx context.Context, img v1.Image, id v1.Hash) (Defaults, in
 				return Defaults{}, 0, fmt.Errorf("image %s has disks cloned from it, but its defaults are gone; restore them: %w", id, err)
 			}
 		}
-		Logf(ctx, "discarding %s, which isn't complete", vol)
+		Logf(ctx, "discarding incomplete image %s", vol)
 		if err := discard(vol); err != nil {
 			return Defaults{}, 0, err
 		}
@@ -162,8 +161,7 @@ func (i Images) read(id v1.Hash) (*Image, error) {
 	return &rec, nil
 }
 
-// used records that a workload was just seeded from id, or, for a newly
-// unpacked image, that it is there.
+// used updates cradle:last_used on id's zvol.
 func (i Images) used(id v1.Hash) error {
 	return sh.Run("zfs", "set", propLastUsed+"="+time.Now().UTC().Format(time.RFC3339Nano), i.volume(id))
 }
@@ -193,10 +191,10 @@ func (i Images) cloned(id v1.Hash) (bool, error) {
 	return clones != "" && clones != "-", err
 }
 
-// Prune destroys each image that no workload was seeded from since
-// before and that no disk is cloned from, and returns their IDs. A
-// reseed's prev disk is a clone too: an image stays while one holds it.
-// It skips images in use, and removes what is left of incomplete ones.
+// Prune destroys each image unused since before that has no cloned disks, and
+// returns their IDs. A reseed's prev disk counts as a clone, so its image is
+// kept. Images currently locked are skipped, and leftover incomplete images
+// are removed.
 func (i Images) Prune(before time.Time) ([]string, error) {
 	if ok, err := exists(i.Dataset); err != nil || !ok {
 		return nil, err
@@ -230,9 +228,8 @@ func (i Images) Prune(before time.Time) ([]string, error) {
 	return pruned, nil
 }
 
-// prune destroys id's image if Prune should, under its lock, so a
-// workload seeded from it meanwhile has cloned it first or unpacks it
-// again after.
+// prune destroys id's image if eligible, under its lock, so a concurrent seed
+// either clones it before destruction or unpacks it fresh afterward.
 func (i Images) prune(id v1.Hash, before time.Time) (bool, error) {
 	unlock, ok := i.Locks.TryLock(id.Hex)
 	if !ok {

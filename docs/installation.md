@@ -7,7 +7,7 @@
 - CA certificates (for example `/etc/ssl/certs/ca-certificates.crt`), for pulling images and for `cradle-inject` with an `https` upstream.
 - For boxes: `/dev/kvm`, `cloud-hypervisor`, `/var/lib/cradle/vmlinux`, and `cradle-init`.
 - `cradle` loads `cradle-init` from `$CRADLE_INIT`, or from the directory containing `cradle`.
-- `cradle daemon` runs as root, from a service that must be called `cradle.service`, with `Type=notify`. Enable the service, because it writes and starts the units of the boxes after a boot. Set `KillMode=mixed` and a long `TimeoutStopSec=`, such as **5min**, because the daemon checks and resizes filesystems, and killing it or its commands meanwhile can damage them.
+- `cradle daemon` runs as root, from a service that must be called `cradle.service`, with `Type=notify`. Enable the service, because it writes and starts the units of the boxes after a boot. Set `KillMode=mixed` and a generous `TimeoutStopSec=` (such as **5min**): the daemon runs filesystem checks and resizes, and killing them mid-operation can damage the filesystem.
 - If another host firewall drops forwarded traffic, allow forwarding for the `direct` services' host interfaces (`crgw*`).
 
 ### Guest Kernel Requirements

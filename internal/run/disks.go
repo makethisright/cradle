@@ -12,26 +12,27 @@ import (
 	"github.com/makethisright/cradle/internal/conf"
 )
 
-// disks is what the daemon knows about the disks of boxes, and the work on
-// them.
+// disks tracks per-box disk locks, cached records, and in-flight disk work
+// inside the daemon.
 type disks struct {
-	locks box.Locks // by box, held while its disks or their files change
+	locks box.Locks // per box, held while disks or metadata files change
 
 	mu      sync.Mutex
-	records map[string]*box.Record // of the boxes asked for since they changed
-	changes int                    // how often any have
+	records map[string]*box.Record // cached records, invalidated on disk changes
+	changes int                    // generation counter for cache invalidation
 
 	closed bool
 	last   int
-	cancel map[int]context.CancelCauseFunc // of the long work going on
+	cancel map[int]context.CancelCauseFunc // active long-running disk operations
 	work   sync.WaitGroup
 }
 
-// ErrClosing is why PrepareBox gave up: the daemon stops. It can be asked
-// again once it is back.
+// ErrClosing is returned when PrepareBox is interrupted because the daemon is
+// stopping; the caller can retry once the daemon is back.
 var ErrClosing = errors.New("the daemon is stopping")
 
-// begin returns ctx for long work, until end is called. Close cancels it.
+// begin returns a context for a long-running disk operation until end is called;
+// Close cancels it.
 func (r *Runner) begin(ctx context.Context) (_ context.Context, end func(), err error) {
 	d := &r.disks
 	d.mu.Lock()
@@ -56,8 +57,9 @@ func (r *Runner) begin(ctx context.Context) (_ context.Context, end func(), err 
 	}, nil
 }
 
-// Close cancels the work on disks and waits for it to end. A check or resize
-// of a filesystem isn't cancelled, because that can damage it.
+// Close cancels in-flight disk work and waits for it to finish. Filesystem
+// checks and resizes are not cancelled, because interrupting them can damage
+// the filesystem.
 func (r *Runner) Close() {
 	r.disks.mu.Lock()
 	r.disks.closed = true
@@ -68,8 +70,8 @@ func (r *Runner) Close() {
 	r.disks.work.Wait()
 }
 
-// lock locks box name's disks until the returned func is called, which also
-// drops what is remembered of them.
+// lock acquires box name's disk lock; calling the returned unlock function also
+// invalidates its cached record.
 func (r *Runner) lock(ctx context.Context, name string) (func(), error) {
 	unlock, err := r.disks.locks.Lock(ctx, name)
 	if err != nil {
@@ -78,14 +80,14 @@ func (r *Runner) lock(ctx context.Context, name string) (func(), error) {
 	return func() { r.remember(name, nil); unlock() }, nil
 }
 
-// edit calls fn with the record of box name's root disk, under its lock. It
-// fails if the box has none, if its disks are being worked on, or if a reseed
-// was cut short: the next start finishes that, and would take a new request
-// for the old one.
+// edit calls fn with box name's root disk record under its lock. It fails if
+// the box has no disk, if another operation holds the lock, or if an earlier
+// reseed was interrupted (the next start must finish it first, otherwise it
+// would clear a newly written request).
 func (r *Runner) edit(name string, fn func(box.Store, *box.Record) error) error {
 	unlock, ok := r.disks.locks.TryLock(name)
 	if !ok {
-		return fmt.Errorf("the disks of %s are in use by another operation, such as a start; try again when it is done", name)
+		return fmt.Errorf("%s's disks are in use by another operation (such as a start); try again when it finishes", name)
 	}
 	defer unlock()
 	defer r.remember(name, nil)
@@ -107,7 +109,7 @@ func (r *Runner) edit(name string, fn func(box.Store, *box.Record) error) error 
 	return fn(st, b)
 }
 
-// remember has Image return b for box name, or read it again if b is nil.
+// remember caches b as box name's record, or clears the cache entry if b is nil.
 func (r *Runner) remember(name string, b *box.Record) {
 	r.disks.mu.Lock()
 	defer r.disks.mu.Unlock()
@@ -153,8 +155,8 @@ func (r *Runner) Image(name string) *box.Record {
 	return b
 }
 
-// PullImage unpacks the image of b, so that its first start doesn't have to. It
-// does nothing if b has a disk already, as an imported box does.
+// PullImage downloads and unpacks b's image in the background so its first start
+// only has to clone it. It is a no-op if b already has a disk (e.g. an import).
 func (r *Runner) PullImage(b *conf.Box) error {
 	if b.Workload.Image == "" || r.Image(b.Name) != nil {
 		return nil
@@ -167,9 +169,10 @@ func (r *Runner) PullImage(b *conf.Box) error {
 	return r.store().Images.Pull(ctx, b.Workload.Image)
 }
 
-// PrepareBox readies the disks of b, which must not run: it seeds, reseeds and
-// grows its root disk (see image), and fills its volumes. It calls op as each
-// long step begins, and waits for other work on the disks.
+// PrepareBox readies b's disks before the VM starts: it seeds, reseeds, and
+// grows the root disk (see image), and fills its volumes. The box must not be
+// running. It calls op as each long step begins and waits for any other disk
+// work on b.
 func (r *Runner) PrepareBox(ctx context.Context, b *conf.Box, op func(string)) (img *box.Record, err error) {
 	ctx, end, err := r.begin(ctx)
 	if err != nil {

@@ -2,7 +2,7 @@
 
 ## Daemon and CLI
 
-`cradle daemon` serves the HTTP-over-Unix-socket API (`internal/api`), keeps the [state](configuration.md) and writes the systemd units, pulls images and prepares the disks of boxes, manages grants, tokens and credentials, tracks supervisor states, and serves each endpoint's ports to its proxy. Every **5 seconds**, it syncs `/run/cyac/box.json` and credentials into running boxes, and starts the [MCP server](networking-and-services.md#access-requests) of boxes that have none. It locks `/var/lib/cradle`. A restart of the daemon leaves kernel state and running units untouched, so boxes stay running.
+`cradle daemon` serves the HTTP-over-Unix-socket API (`internal/api`), keeps the [state](configuration.md) and writes the systemd units, pulls images and prepares box disks, manages grants, tokens and credentials, tracks supervisor states, and serves each endpoint's ports to its proxy. Every **5 seconds**, it syncs `/run/cyac/box.json` and credentials into running boxes, and starts the [MCP server](networking-and-services.md#access-requests) of boxes that have none. It locks `/var/lib/cradle`. A restart of the daemon leaves kernel state and running units untouched, so boxes stay running.
 
 - **Daemon flags**:
   - `--endpoint <name>=https://<domain>[:<port>]`: serve exposed ports there (repeatable; the first is the default). Without one, boxes run, but no port can be exposed.

@@ -95,9 +95,9 @@ func (c *Client) Stream(method, path string, body io.Reader) (io.ReadCloser, err
 	return resp.Body, nil
 }
 
-// Prepare has the daemon ready box name's disks, and returns the box.Record. It
-// calls event for each line of the answer before the last. If ctx ends, the
-// daemon stops working on it.
+// Prepare asks the daemon to prepare box name's disks and returns the resulting
+// box.Record. It calls event for each progress update before the final response.
+// Cancelling ctx cancels the work on the daemon.
 func (c *Client) Prepare(ctx context.Context, name string, event func(api.Prepare)) (json.RawMessage, error) {
 	req, err := c.newRequest("POST", "/v1/boxes/"+url.PathEscape(name)+"/prepare", nil)
 	if err != nil {
@@ -126,11 +126,11 @@ func (c *Client) Prepare(ctx context.Context, name string, event func(api.Prepar
 	}
 }
 
-// ErrCutOff is an answer without its end, as when the daemon stops.
-var ErrCutOff = errors.New("the daemon's answer was cut off")
+// ErrCutOff reports a stream that ended before its final event, as when the daemon stops.
+var ErrCutOff = errors.New("the daemon's response was cut off")
 
-// Unreachable reports whether err is from a daemon that didn't answer, or not
-// to the end, rather than its answer.
+// Unreachable reports whether err means the daemon could not be reached or
+// disconnected mid-response, rather than returning an error itself.
 func Unreachable(err error) bool {
 	_, ok := errors.AsType[*url.Error](err)
 	return ok || errors.Is(err, ErrCutOff)

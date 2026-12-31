@@ -8,7 +8,7 @@ import (
 // Locks are mutexes by name. The zero value is ready to use.
 type Locks struct {
 	mu   sync.Mutex
-	held map[string]chan struct{} // holds one while locked
+	held map[string]chan struct{} // buffered (cap 1); full while locked
 }
 
 func (l *Locks) of(name string) chan struct{} {
@@ -36,7 +36,7 @@ func (l *Locks) Lock(ctx context.Context, name string) (unlock func(), err error
 	}
 }
 
-// TryLock is Lock, but gives up at once if name is locked.
+// TryLock locks name if it is free, or returns ok=false immediately.
 func (l *Locks) TryLock(name string) (unlock func(), ok bool) {
 	c := l.of(name)
 	select {

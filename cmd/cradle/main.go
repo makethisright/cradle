@@ -226,7 +226,7 @@ func loadUnit(ctx context.Context, c *client.Client, kind, name string) (*conf.C
 	return &out, nil
 }
 
-// prepareBox has the daemon ready the disks of box name, and logs what it does.
+// prepareBox asks the daemon to prepare box name's disks and logs its progress.
 func prepareBox(ctx context.Context, c *client.Client, name string, op func(string)) (*box.Record, error) {
 	var out box.Record
 	err := askDaemon(ctx, func() error {
@@ -249,8 +249,8 @@ func prepareBox(ctx context.Context, c *client.Client, name string, op func(stri
 	return &out, nil
 }
 
-// askDaemon calls ask until the daemon answers. It may be restarting, so it
-// gets 30 seconds from the start, or from when it cut off an answer.
+// askDaemon retries ask until the daemon answers. Because the daemon may be
+// restarting, it retries for 30 seconds from the start or from a cut-off response.
 func askDaemon(ctx context.Context, ask func() error) error {
 	deadline := time.Now().Add(30 * time.Second)
 	for {

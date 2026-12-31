@@ -61,7 +61,7 @@ func encode(b *Record) (prop string, defaults []byte, err error) {
 		return "", nil, err
 	}
 	if len(data) > maxPropLen {
-		return "", nil, fmt.Errorf("the image name and volume paths of %s take %d bytes, over the %d of a ZFS property", b.Name, len(data), maxPropLen)
+		return "", nil, fmt.Errorf("disk metadata for %s is %d bytes, over the %d-byte ZFS property limit", b.Name, len(data), maxPropLen)
 	}
 	return string(data), defaults, nil
 }
@@ -117,7 +117,7 @@ func (s Store) GetRecord(name string) (*Record, error) {
 	}, nil
 }
 
-// state returns the cradle:record of disk of name, or nil if it has none.
+// state returns the cradle:record of name's disk, or nil if unset.
 func (s Store) state(name, disk string) (*diskState, error) {
 	vol := s.volume(name, disk)
 	raw, err := getProp(vol, propRecord)
@@ -131,8 +131,8 @@ func (s Store) state(name, disk string) (*diskState, error) {
 	return &st, nil
 }
 
-// readDefaults returns the defaults whose file has the SHA-256 want. If the
-// file is gone or damaged, it restores it from an image.json with the same.
+// readDefaults reads the defaults file matching SHA-256 want. If it is missing
+// or damaged, it restores the file from image.json when its hash matches.
 func (s Store) readDefaults(name, want string) (d Defaults, err error) {
 	path := s.defaultsPath(name, want)
 	data, err := os.ReadFile(path)
@@ -159,8 +159,7 @@ func (s Store) MachineID(name string) (string, error) {
 	return strings.TrimSpace(string(data)), err
 }
 
-// Tidy removes the defaults files that neither the root disk of name nor the
-// one before it uses.
+// Tidy removes defaults files for name that neither root nor prev references.
 func (s Store) Tidy(name string) error {
 	files, err := filepath.Glob(s.defaultsPath(name, "*"))
 	if err != nil || len(files) < 2 {
@@ -204,8 +203,8 @@ func LoadRecord(path string) (*Record, error) {
 	return &b, nil
 }
 
-// getProp returns user property prop as it is set on ds itself, or "". What
-// ds inherits or came with from zfs receive doesn't count.
+// getProp returns user property prop set locally on ds, or "" if unset.
+// Inherited or zfs-received properties are ignored.
 func getProp(ds, prop string) (string, error) {
 	out, err := sh.Output("zfs", "get", "-H", "-s", "local", "-o", "value", prop, ds)
 	if out == "-" {
@@ -214,9 +213,9 @@ func getProp(ds, prop string) (string, error) {
 	return out, err
 }
 
-// WriteAtomic replaces path with data, on disk once it returns. The temporary
-// file is made anew, so a symlink left in its place, as an imported dataset
-// might hold, is never followed.
+// WriteAtomic writes data to path atomically and fsyncs it to disk. The
+// temporary file is created exclusively so a pre-existing symlink (such as one
+// in an imported dataset) is never followed.
 func WriteAtomic(path string, data []byte) error {
 	tmp := path + ".tmp"
 	if err := os.Remove(tmp); err != nil && !errors.Is(err, os.ErrNotExist) {

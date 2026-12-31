@@ -54,14 +54,13 @@ func (r *Runner) box(ctx context.Context, c *conf.Config, b *conf.Box, sup *supe
 	return r.run(ctx, m, render.Box(c, b), sup)
 }
 
-// stopped is what box returns if its disks aren't ready: err, unless a stop
-// interrupted it.
+// stopped returns err when box preparation fails, or nil if ctx was cancelled by a stop.
 func stopped(ctx context.Context, err error) error {
 	if ctx.Err() == nil {
 		return err
 	}
 	if err != nil {
-		log.Printf("stopped while the disks were prepared: %v", err)
+		log.Printf("stopped while preparing disks: %v", err)
 	}
 	return nil
 }
@@ -200,8 +199,8 @@ func image(ctx context.Context, st box.Store, name string, w conf.Workload, disk
 	return next, finishReseed(st, next)
 }
 
-// seed gives box name its first disk. The machine ID can be there from a
-// start that died.
+// seed creates box name's first disk, reusing any machine ID left by an
+// interrupted start.
 func seed(ctx context.Context, st box.Store, name string, w conf.Workload, size int64) (*box.Record, error) {
 	if w.Image == "" {
 		return nil, fmt.Errorf("no disk yet and no Image= to seed one from")
@@ -214,8 +213,8 @@ func seed(ctx context.Context, st box.Store, name string, w conf.Workload, size 
 	return b, st.Seed(ctx, b, size)
 }
 
-// openDisk returns the record of box name's root disk, or nil if the box has
-// no disk yet. It first undoes what a start that died left half done.
+// openDisk returns box name's root disk record, or nil if the box has no disk
+// yet. It first recovers from any interrupted seed or reseed.
 func openDisk(st box.Store, name string) (*box.Record, error) {
 	if err := st.Mount(name); err != nil {
 		return nil, err
@@ -234,7 +233,8 @@ func openDisk(st box.Store, name string) (*box.Record, error) {
 	return migrate(st, name)
 }
 
-// neverSeeded fails if box name, which has no root disk, had one before.
+// neverSeeded fails if box name has no root disk but still has state from an
+// earlier one.
 func neverSeeded(st box.Store, name string) error {
 	if ok, err := st.HasDisk(name, box.Data); err != nil {
 		return err
@@ -249,10 +249,10 @@ func neverSeeded(st box.Store, name string) error {
 	return nil
 }
 
-// migrate gives the root disk of box name its cradle:record, from the
-// image.json of a version without that, or of a disk copied by hand. A
-// next.json next to it describes the disk instead, if a reseed by such a
-// version died after it swapped the disks.
+// migrate backfills cradle:record on box name's root disk from a legacy
+// image.json (or a hand-copied disk). If next.json is present without a new
+// disk, an older version crashed after swapping disks and next.json holds the
+// active record.
 func migrate(st box.Store, name string) (*box.Record, error) {
 	b, err := box.LoadRecord(nextPath(st, name))
 	if err == nil {
@@ -278,8 +278,8 @@ func migrate(st box.Store, name string) (*box.Record, error) {
 	return b, nil
 }
 
-// finishReseed removes the request for the reseed that made b's disk. It can
-// run again if it is cut short.
+// finishReseed removes the reseed marker for b's disk and clears Unfinished.
+// It is idempotent if interrupted.
 func finishReseed(st box.Store, b *box.Record) error {
 	if !b.Unfinished {
 		return nil

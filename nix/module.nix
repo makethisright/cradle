@@ -520,8 +520,8 @@ in
               cfg.pages
             ]
           );
-          # The daemon ends its work on disks itself: a check or resize of a
-          # filesystem must run to its end.
+          # Let the daemon stop its own disk work: filesystem checks and resizes
+          # must run to completion.
           KillMode = "mixed";
           TimeoutStopSec = "5min";
           RuntimeDirectory = "cradle";

@@ -26,8 +26,8 @@ import (
 // swapped in by renaming, so the old one is untouched until then, and it
 // stays as prev until the next reseed. The box must not be running.
 //
-// b is Unfinished until the caller has removed the request for the reseed and
-// saved b again. A start that finds it so does that, and doesn't reseed twice.
+// b is marked Unfinished until the caller clears the reseed marker and saves b
+// again, so a start after a crash finishes the cleanup instead of reseeding twice.
 func (s Store) Reseed(ctx context.Context, b *Record, sizeBytes int64) error {
 	b.Unfinished = true
 	if err := s.Recover(b.Name); err != nil {
@@ -55,16 +55,16 @@ func (s Store) Reseed(ctx context.Context, b *Record, sizeBytes int64) error {
 	return rename(nextVol, root)
 }
 
-// Recover cleans up after a seed or reseed of name that died: it destroys a
-// new disk, and if the root disk was already renamed to prev but the new one
-// never took its name, renames it back. The box is then as it was before.
+// Recover cleans up after an interrupted seed or reseed of name: it destroys
+// any staged new disk, and if root was already renamed to prev before new took
+// its place, renames prev back to root.
 func (s Store) Recover(name string) error {
 	vol := s.volume(name, next)
 	if ok, err := exists(vol); err != nil {
 		return err
 	} else if ok {
-		// Versions without cradle:record kept new's in next.json. It goes
-		// first: if it is there without a new disk, that became root.
+		// Older versions stored new's record in next.json. Remove it before
+		// destroying new: next.json without a new disk means new already became root.
 		if err := os.Remove(filepath.Join(s.Files(name), "next.json")); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}

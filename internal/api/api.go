@@ -33,7 +33,7 @@
 //	POST   /v1/boxes/{name}/exec     Exec, then 101 and raw terminal bytes both ways
 //	POST   /v1/boxes/{name}/console  101, then the console log's tail and new output; input goes to the console
 //	POST   /v1/boxes/{name}/reseed   Reseed; restarts the box if it runs
-//	POST   /v1/boxes/{name}/prepare  → a Prepare for each step of readying the disks, for `cradle run` (root only)
+//	POST   /v1/boxes/{name}/prepare  → NDJSON stream of Prepare updates while readying disks, for `cradle run` (root only)
 //	GET    /v1/boxes/{name}/export[?credentials=yes]  → the box as an export file (package archive)
 //	POST   /v1/boxes/import[?name=<n>][&machine_id=new][&host_keys=new]  an export file → Imported
 //	PUT    /v1/state/{kind}/{name}   State, from a workload's supervisor (root only)
@@ -137,13 +137,13 @@ type State struct {
 	Since time.Time `json:"since,omitzero"` // when Phase or Op last changed
 }
 
-// Prepare is one line of the answer to a request to prepare a box's disks. It
-// has one of its fields. The last line has Record or Error; without one, the
-// daemon stopped, and can be asked again.
+// Prepare is one event in the stream returned by POST /v1/boxes/{name}/prepare.
+// Each event sets one field. The final event sets Record or Error; if the stream
+// ends without either, the daemon stopped and the caller can retry.
 type Prepare struct {
-	Op     string          `json:"op,omitempty"`     // begins (see State)
-	Log    string          `json:"log,omitempty"`    // for the box's journal
-	Record json.RawMessage `json:"record,omitempty"` // the box.Record
+	Op     string          `json:"op,omitempty"`     // step starting (see State)
+	Log    string          `json:"log,omitempty"`    // line for the box's journal
+	Record json.RawMessage `json:"record,omitempty"` // final box.Record
 	Error  string          `json:"error,omitempty"`
 }
 

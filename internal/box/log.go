@@ -8,13 +8,13 @@ import (
 
 type logKey struct{}
 
-// WithLog has Logf give its lines to fn.
+// WithLog attaches a log sink for Logf to ctx.
 func WithLog(ctx context.Context, fn func(line string)) context.Context {
 	return context.WithValue(ctx, logKey{}, fn)
 }
 
-// Logf logs a line about work on disks to who asked for it (see WithLog), or
-// else to the standard logger.
+// Logf writes a disk-operation log line to the sink in ctx (see WithLog), or
+// to the standard logger if none is set.
 func Logf(ctx context.Context, format string, args ...any) {
 	if fn, ok := ctx.Value(logKey{}).(func(string)); ok {
 		fn(fmt.Sprintf(format, args...))
