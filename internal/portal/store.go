@@ -116,6 +116,8 @@ type DNSCacheDelta struct {
 // DrainBatch is a batch of observations and DNS resolutions drained from
 // cradle-egress@<tenant>.
 type DrainBatch struct {
+	ID       string          `json:"id,omitempty"` // to acknowledge the batch with; empty if it has nothing
+	Instance string          `json:"instance"`     // of the helper; another one after a restart
 	Observed []ObservedDelta `json:"observed,omitempty"`
 	DNSCache []DNSCacheDelta `json:"dnsCache,omitempty"`
 }
@@ -301,9 +303,11 @@ func (s *Store) AllowObserved(req core.AllowObservedRequest) ([]string, error) {
 
 	wanted := map[string]bool{}
 	for _, d := range req.Domains {
-		if norm, ok := conf.DNSName(d); ok {
-			wanted[norm] = true
+		norm, ok := conf.DNSName(d)
+		if !ok {
+			return nil, fmt.Errorf("invalid domain %q", d)
 		}
+		wanted[norm] = true
 	}
 
 	var allowed []string
@@ -322,7 +326,9 @@ func (s *Store) AllowObserved(req core.AllowObservedRequest) ([]string, error) {
 			if err := r.Scan(&d); err != nil {
 				return err
 			}
-			if len(wanted) > 0 && !wanted[d] {
+			// A box chooses the names it looks up, and "*.example.com" would
+			// become a wildcard rule.
+			if _, ok := conf.DNSName(d); !ok || len(wanted) > 0 && !wanted[d] {
 				return nil
 			}
 			// Only promote domains that are currently undecided (no matching rule).
@@ -390,13 +396,18 @@ func (s *Store) DeletePortal(portal string, actor core.AuditActor) error {
 	})
 }
 
-// Ingest upserts a drained batch of observations and DNS resolutions.
+// Ingest upserts a drained batch of observations and DNS resolutions. It leaves
+// out observed names that can't have a rule, such as "localhost" or
+// "*.example.com".
 func (s *Store) Ingest(batch DrainBatch) error {
 	if len(batch.Observed) == 0 && len(batch.DNSCache) == 0 {
 		return nil
 	}
 	return s.Tx(func(tx *sql.Tx) error {
 		for _, o := range batch.Observed {
+			if _, ok := conf.DNSName(o.Target); o.Kind == "domain" && !ok {
+				continue
+			}
 			node := cmp.Or(o.Node, DefaultNode)
 			ipsJSON, _ := json.Marshal(o.LastIPs)
 			if len(o.LastIPs) == 0 {
@@ -433,7 +444,8 @@ func (s *Store) Ingest(batch DrainBatch) error {
 }
 
 // ActiveAllowedIPs returns every unexpired (client_ip, dest_ip) pair in dns_cache
-// for (portal, node) whose domain currently evaluates to allowed under rules.
+// for (portal, node) whose domain currently evaluates to allowed under rules,
+// the latest first.
 func (s *Store) ActiveAllowedIPs(portal, node string) ([]core.PortalAllowedPair, error) {
 	node = cmp.Or(node, DefaultNode)
 	now := s.clock().Unix()
@@ -448,7 +460,7 @@ func (s *Store) ActiveAllowedIPs(portal, node string) ([]core.PortalAllowedPair,
 			ruleMap[r.Pattern] = r.Action
 		}
 		seen := map[core.PortalAllowedPair]bool{}
-		return sqlite.Each(tx, `SELECT client_ip, domain, ip FROM dns_cache WHERE portal = ? AND node = ? AND expires_at > ?`, func(r *sql.Rows) error {
+		return sqlite.Each(tx, `SELECT client_ip, domain, ip FROM dns_cache WHERE portal = ? AND node = ? AND expires_at > ? ORDER BY expires_at DESC`, func(r *sql.Rows) error {
 			var cip, dom, dip string
 			if err := r.Scan(&cip, &dom, &dip); err != nil {
 				return err

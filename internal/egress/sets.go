@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"net/netip"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -92,21 +93,56 @@ func (s *Sets) Allow(setName string, pairs []core.PortalAllowedPair) error {
 	})
 }
 
-// Sync atomically replaces all elements in setName with pairs.
+// maxPerMessage keeps a netlink message well below the 64 KiB that its list of
+// elements can have.
+const maxPerMessage = 1000
+
+// Sync makes setName hold exactly pairs. It removes what is gone first, and
+// never the pairs that stay, so that their new connections aren't dropped
+// meanwhile.
 func (s *Sets) Sync(setName string, pairs []core.PortalAllowedPair) error {
 	st := portalSet(setName)
-	entries := make([]nftables.SetElement, 0, len(pairs))
+	missing := make(map[string]bool, len(pairs))
 	for _, p := range pairs {
-		entries = append(entries, nftables.SetElement{Key: pairKey(p)})
+		missing[string(pairKey(p))] = true
 	}
 	return s.use(func(c *nftables.Conn) error {
-		c.FlushSet(st)
-		if len(entries) > 0 {
-			if err := c.SetAddElements(st, entries); err != nil {
+		have, err := c.GetSetElements(st)
+		if err != nil {
+			return err
+		}
+		var gone, added []nftables.SetElement
+		for _, e := range have {
+			if k := string(e.Key); missing[k] {
+				delete(missing, k)
+			} else {
+				gone = append(gone, nftables.SetElement{Key: e.Key})
+			}
+		}
+		for k := range missing {
+			added = append(added, nftables.SetElement{Key: []byte(k)})
+		}
+		for part := range slices.Chunk(gone, maxPerMessage) {
+			// Deleting one that timed out meanwhile would fail.
+			if err := c.SetAddElements(st, part); err != nil {
+				return err
+			}
+			if err := c.SetDeleteElements(st, part); err != nil {
+				return err
+			}
+			if err := c.Flush(); err != nil {
 				return err
 			}
 		}
-		return c.Flush()
+		for part := range slices.Chunk(added, maxPerMessage) {
+			if err := c.SetAddElements(st, part); err != nil {
+				return err
+			}
+			if err := c.Flush(); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 

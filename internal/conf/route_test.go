@@ -88,6 +88,28 @@ func TestRouteFileErrors(t *testing.T) {
 	}
 }
 
+// A portal without its exit takes down what routes to it.
+func TestPortalWithoutExit(t *testing.T) {
+	for name, exit := range map[string]string{"missing": "", "broken": "[Service]\n", "not an exit": injector} {
+		t.Run(name, func(t *testing.T) {
+			files := map[string]string{
+				"x.service":   "[Service]\nUnit=x.service\nRoute=default portal:p\n",
+				"p.portal":    "[Portal]\nRoute=default service:out\n",
+				"web.network": "[Network]\nRoute=default portal:p\n",
+			}
+			if exit != "" {
+				files["out.service"] = exit
+			}
+			_, errs := load(t, files)
+			for _, file := range []string{"x.service", "p.portal", "web.network"} {
+				if errs[file] == "" {
+					t.Errorf("%s has no problem: %v", file, errs)
+				}
+			}
+		})
+	}
+}
+
 // A cycle takes down its members and what routes to them.
 func TestRouteCycle(t *testing.T) {
 	exit := func(name, next string) string {

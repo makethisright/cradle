@@ -67,6 +67,10 @@ func Open(path string, types ...conf.ServiceType) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := db.Tx(replaceEgress); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
 	return &Store{DB: db, types: types, version: 1}, nil
 }
 

@@ -34,7 +34,7 @@ func (p *Plugin) addPortal(r *http.Request, by map[string]string) error {
 	}
 	mode := cmp.Or(req.Mode, conf.Audit)
 	if mode != conf.Audit && mode != conf.Enforce {
-		return fmt.Errorf("Mode=%s: want audit or enforce", mode)
+		return fmt.Errorf("invalid mode %q: want audit or enforce", mode)
 	}
 	full := conf.FullName(req.Name, req.Tenant)
 	obj := conf.Object{

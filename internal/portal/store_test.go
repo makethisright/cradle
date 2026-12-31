@@ -160,3 +160,57 @@ func TestStoreObserveAllowObservedAndDNSCache(t *testing.T) {
 		t.Errorf("audit after delete = %+v", audit)
 	}
 }
+
+// A box chooses the names it looks up, so they must not become rules for more
+// than themselves.
+func TestAllowObservedNames(t *testing.T) {
+	observe := func(t *testing.T) *portal.Store {
+		st := openTestStore(t)
+		now := time.Now().Unix()
+		var batch portal.DrainBatch
+		for _, name := range []string{"*.github.io", "localhost", "a.example.com", "b.example.com"} {
+			batch.Observed = append(batch.Observed, portal.ObservedDelta{
+				Portal: "web", Client: "box:a", Kind: "domain", Target: name,
+				FirstSeen: now, LastSeen: now, AuditedCount: 1, LastVerdict: conf.VerdictAudited,
+			})
+		}
+		if err := st.Ingest(batch); err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	for _, tc := range []struct {
+		name    string
+		domains []string
+		want    []string
+		fails   bool
+	}{
+		{name: "all", want: []string{"a.example.com", "b.example.com"}},
+		{name: "some", domains: []string{"A.example.com."}, want: []string{"a.example.com"}},
+		{name: "not observed", domains: []string{"c.example.com"}},
+		{name: "invalid", domains: []string{"localhost"}, fails: true},
+		{name: "wildcard", domains: []string{"a.example.com", "*.github.io"}, fails: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := observe(t)
+			if _, err := st.AllowObserved(core.AllowObservedRequest{Portal: "web", Domains: tc.domains}); (err != nil) != tc.fails {
+				t.Errorf("error %v", err)
+			}
+			rules, err := st.Rules("web")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, r := range rules {
+				got = append(got, r.Pattern)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("rules for %v, want %v", got, tc.want)
+			}
+			page, err := st.Observe(core.PortalQuery{Portal: "web"})
+			if err != nil || page.Total != 2 {
+				t.Errorf("shows %+v, %v", page.Items, err)
+			}
+		})
+	}
+}

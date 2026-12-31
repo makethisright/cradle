@@ -58,7 +58,7 @@ Route=default portal:web-egress
 | `network`, `service` | `Route=default portal:<name>` | Sends unmatched traffic through `<name>` in the same tenant. |
 
 `cradle` must reject:
-- `Egress=` on `network` (removed);
+- `Egress=` on `network` (removed). When the daemon opens a database that has one, it moves the network's `default` route behind a new portal `<network>-egress` with that mode. With `enforce`, the portal refuses every domain until rules allow it;
 - `Mode=` on `portal` other than `audit` or `enforce`;
 - a named (non-`default`) route targeting a `portal`;
 - a `portal` route with a name other than `default`, or targeting a non-exit service or another portal;

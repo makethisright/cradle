@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/makethisright/cradle/internal/conf"
@@ -24,12 +25,13 @@ const (
 )
 
 // SyncFunc pushes updated DNS zone files and syncs router nftables sets for
-// tenant after a portal's rules or mode change.
+// tenant after a portal's rules or mode change, or a restart of its helper. It
+// does nothing for a helper that doesn't run.
 type SyncFunc func(ctx context.Context, tenant string) error
 
 // DrainFunc drains buffered observations and DNS cache deltas from
-// cradle-egress@<tenant>.
-type DrainFunc func(ctx context.Context, tenant string) (DrainBatch, error)
+// cradle-egress@<tenant>. ack is the ID of the last batch that was saved.
+type DrainFunc func(ctx context.Context, tenant, ack string) (DrainBatch, error)
 
 // Plugin implements core.Portals and core.Plugin.
 type Plugin struct {
@@ -38,6 +40,12 @@ type Plugin struct {
 	node    string
 	sync    SyncFunc
 	drain   DrainFunc
+
+	// mu is held from a drain until what it returned is saved, and during a
+	// sync, which would otherwise remove addresses that are in between.
+	mu     sync.Mutex
+	acked  map[string]string // by tenant: the last batch that was saved
+	synced map[string]string // by tenant: the helper instance whose sets are complete
 }
 
 // Options configures a portal Plugin.
@@ -57,6 +65,8 @@ func New(o Options) *Plugin {
 		node:    cmp.Or(o.Node, DefaultNode),
 		sync:    o.Sync,
 		drain:   o.Drain,
+		acked:   map[string]string{},
+		synced:  map[string]string{},
 	}
 	if o.Objects != nil {
 		o.Objects.Observe(core.Observer{
@@ -133,18 +143,38 @@ func (p *Plugin) drainAll(ctx context.Context) {
 }
 
 func (p *Plugin) drainTenant(ctx context.Context, tenant string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.drainLocked(ctx, tenant)
+}
+
+// drainLocked saves what tenant's helper has recorded, and fills the sets of a
+// helper that is new.
+func (p *Plugin) drainLocked(ctx context.Context, tenant string) {
 	if p.drain == nil {
 		return
 	}
 	dctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	batch, err := p.drain(dctx, tenant)
+	batch, err := p.drain(dctx, tenant, p.acked[tenant])
 	if err != nil {
 		return
 	}
 	if err := p.store.Ingest(batch); err != nil {
 		slog.Warn("ingesting portal telemetry", "tenant", tenant, "error", err)
+		return // the helper sends it again
 	}
+	if batch.ID != "" {
+		p.acked[tenant] = batch.ID
+	}
+	if batch.Instance == p.synced[tenant] {
+		return
+	}
+	if err := p.syncLocked(ctx, tenant); err != nil {
+		slog.Warn("restoring portal allowed sets", "tenant", tenant, "error", err)
+		return
+	}
+	p.synced[tenant] = batch.Instance
 }
 
 func (p *Plugin) requirePortal(name string) (*conf.Portal, error) {
@@ -165,11 +195,41 @@ func (p *Plugin) requirePortal(name string) (*conf.Portal, error) {
 	return portal, nil
 }
 
-func (p *Plugin) syncTenant(ctx context.Context, portal string) error {
+// syncLocked updates tenant's zone and sets. If it fails, the next drain tries
+// again.
+func (p *Plugin) syncLocked(ctx context.Context, tenant string) error {
 	if p.sync == nil {
 		return nil
 	}
-	return p.sync(ctx, conf.TenantOf(portal))
+	err := p.sync(ctx, tenant)
+	if err != nil {
+		delete(p.synced, tenant)
+	}
+	return err
+}
+
+// resync makes the resolver and the router of tenant follow what is saved.
+func (p *Plugin) resync(ctx context.Context, tenant string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.drainLocked(ctx, tenant)
+	return p.syncLocked(ctx, tenant)
+}
+
+// update saves a change of portal's rules with fn, and makes the resolver and
+// the router follow it.
+func (p *Plugin) update(ctx context.Context, portal string, fn func() error) error {
+	tenant := conf.TenantOf(portal)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.drainLocked(ctx, tenant)
+	if err := fn(); err != nil {
+		return err
+	}
+	if err := p.syncLocked(ctx, tenant); err != nil {
+		return fmt.Errorf("%w: %w", core.ErrNotApplied, err)
+	}
+	return nil
 }
 
 // Observe implements core.Portals.
@@ -199,11 +259,7 @@ func (p *Plugin) Decide(ctx context.Context, req core.PortalDecision) error {
 	if _, err := p.requirePortal(req.Portal); err != nil {
 		return err
 	}
-	p.drainTenant(ctx, conf.TenantOf(req.Portal))
-	if err := p.store.Decide(req); err != nil {
-		return err
-	}
-	return p.syncTenant(ctx, req.Portal)
+	return p.update(ctx, req.Portal, func() error { return p.store.Decide(req) })
 }
 
 // AllowObserved implements core.Portals.
@@ -212,30 +268,35 @@ func (p *Plugin) AllowObserved(ctx context.Context, req core.AllowObservedReques
 	if err != nil {
 		return core.AllowObservedResult{}, err
 	}
-	p.drainTenant(ctx, conf.TenantOf(req.Portal))
-	allowed, err := p.store.AllowObserved(req)
-	if err != nil {
-		return core.AllowObservedResult{}, err
-	}
 	mode := portal.Mode
+	var allowed []string
+	err = p.update(ctx, req.Portal, func() (err error) {
+		allowed, err = p.store.AllowObserved(req)
+		return err
+	})
+	if err != nil {
+		return core.AllowObservedResult{Allowed: allowed, Mode: mode}, err
+	}
 	if req.Enforce && mode != conf.Enforce {
 		if err := p.SetMode(ctx, req.Portal, conf.Enforce, req.Actor); err != nil {
 			return core.AllowObservedResult{Allowed: allowed, Mode: mode}, err
 		}
 		return core.AllowObservedResult{Allowed: allowed, Mode: conf.Enforce}, nil
 	}
-	if err := p.syncTenant(ctx, req.Portal); err != nil {
-		return core.AllowObservedResult{Allowed: allowed, Mode: mode}, err
-	}
 	return core.AllowObservedResult{Allowed: allowed, Mode: mode}, nil
 }
 
-// SetMode implements core.Portals.
+// SetMode implements core.Portals. It enforces only once the router has the
+// addresses that the rules allow.
 func (p *Plugin) SetMode(ctx context.Context, name, mode string, actor core.AuditActor) error {
 	if mode != conf.Audit && mode != conf.Enforce {
-		return fmt.Errorf("Mode=%s: want audit or enforce", mode)
+		return fmt.Errorf("invalid mode %q: want audit or enforce", mode)
 	}
-	p.drainTenant(ctx, conf.TenantOf(name))
+	if mode == conf.Enforce {
+		if err := p.resync(ctx, conf.TenantOf(name)); err != nil {
+			return fmt.Errorf("portal %s doesn't enforce yet, as its allowed addresses can't be set: %w", name, err)
+		}
+	}
 	var oldMode string
 	_, _, err := core.Update(p.objects, func(st *core.State) (core.Change, error) {
 		o, err := st.Object(conf.KindPortal, name)
@@ -257,7 +318,10 @@ func (p *Plugin) SetMode(ctx context.Context, name, mode string, actor core.Audi
 			slog.Warn("recording portal mode change", "portal", name, "error", rerr)
 		}
 	}
-	return errors.Join(err, p.syncTenant(ctx, name))
+	if serr := p.resync(ctx, conf.TenantOf(name)); serr != nil {
+		err = errors.Join(err, fmt.Errorf("%w: %w", core.ErrNotApplied, serr))
+	}
+	return err
 }
 
 // ClearObserved implements core.Portals.

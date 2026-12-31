@@ -4,11 +4,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/makethisright/cradle/internal/core"
@@ -42,9 +47,9 @@ func ServeControl(ctx context.Context, sockPath string, h *Helper) error {
 	_ = os.Chmod(sockPath, 0o600)
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /drain", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("POST /drain", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(h.Drain())
+		_ = json.NewEncoder(w).Encode(h.Drain(r.URL.Query().Get("ack")))
 	})
 	mux.HandleFunc("POST /sync", func(w http.ResponseWriter, r *http.Request) {
 		var req syncRequest
@@ -75,22 +80,31 @@ func ServeControl(ctx context.Context, sockPath string, h *Helper) error {
 	return err
 }
 
+// ErrNotRunning means that the tenant's helper doesn't run, as its router
+// doesn't, or is about to start.
+var ErrNotRunning = errors.New("the egress helper is not running")
+
 func unixClient(sockPath string) *http.Client {
 	return &http.Client{
 		Timeout: 3 * time.Second,
 		Transport: &http.Transport{
+			DisableKeepAlives: true, // each call has its own Transport, so nothing would close idle connections
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				var d net.Dialer
-				return d.DialContext(ctx, "unix", sockPath)
+				c, err := d.DialContext(ctx, "unix", sockPath)
+				if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED) {
+					return nil, ErrNotRunning
+				}
+				return c, err
 			},
 		},
 	}
 }
 
-// Drain fetches and clears buffered rollups and dns_cache deltas from
-// cradle-egress@<tenant>.
-func Drain(ctx context.Context, sockPath string) (portal.DrainBatch, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://unix/drain", nil)
+// Drain fetches buffered rollups and dns_cache deltas from
+// cradle-egress@<tenant>. ack is the ID of the last batch that was saved.
+func Drain(ctx context.Context, sockPath, ack string) (portal.DrainBatch, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://unix/drain?ack="+url.QueryEscape(ack), nil)
 	if err != nil {
 		return portal.DrainBatch{}, err
 	}
@@ -125,7 +139,8 @@ func Sync(ctx context.Context, sockPath, portalName string, pairs []core.PortalA
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusNoContent {
-		return fmt.Errorf("sync %s: status %s", portalName, resp.Status)
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return fmt.Errorf("sync %s: %s: %s", portalName, resp.Status, bytes.TrimSpace(msg))
 	}
 	return nil
 }

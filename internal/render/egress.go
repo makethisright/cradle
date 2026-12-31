@@ -15,6 +15,9 @@ const (
 	ResolvedFor   = 24 * time.Hour // since the last lookup or packet
 	Unresolved    = "unresolved"
 	UnresolvedFor = time.Hour // since the first packet
+
+	// PortalSetSize is how many pairs a portal's allowed or audited set can have.
+	PortalSetSize = 65536
 )
 
 // PortalChain is the nftables chain name for portal index idx in table inet router.
@@ -42,15 +45,15 @@ func portalSets(p *conf.Portal) string {
 		type ipv4_addr . ipv4_addr
 		flags dynamic,timeout
 		timeout %[2]ds
-		size 65536
+		size %[3]d
 	}
-`, PortalAuditedSet(p.Index), int(ResolvedFor.Seconds()))
+`, PortalAuditedSet(p.Index), int(ResolvedFor.Seconds()), PortalSetSize)
 	}
 	return fmt.Sprintf(`	set %[1]s {
 		type ipv4_addr . ipv4_addr
 		flags dynamic,timeout
 		timeout %[2]ds
-		size 65536
+		size %[6]d
 	}
 %[3]s	set %[4]s {
 		type ipv4_addr . ipv4_addr . inet_proto . inet_service
@@ -58,7 +61,7 @@ func portalSets(p *conf.Portal) string {
 		timeout %[5]ds
 		size 1024
 	}
-`, allowed, int(ResolvedFor.Seconds()), audited, unresolved, int(UnresolvedFor.Seconds()))
+`, allowed, int(ResolvedFor.Seconds()), audited, unresolved, int(UnresolvedFor.Seconds()), PortalSetSize)
 }
 
 // portalChain returns the nftables chain for portal p. exitTable is the routing

@@ -190,36 +190,43 @@ func newPortals(st *portal.Store, objs *objects.Objects) *portal.Plugin {
 		}
 		return out, nil
 	}
-	p.SetHooks(
-		func(ctx context.Context, tenant string) error {
-			if err := objs.WriteZones(); err != nil {
-				return err
+	p.SetHooks(portalHooks(st, objs, egress.TenantCtrlSocket))
+	return p
+}
+
+// portalHooks connects the portals to each tenant's cradle-egress@, whose
+// control socket is at socket(tenant).
+func portalHooks(st *portal.Store, objs *objects.Objects, socket func(tenant string) string) (portal.SyncFunc, portal.DrainFunc) {
+	node := env("CRADLE_NODE", portal.DefaultNode)
+	sync := func(ctx context.Context, tenant string) error {
+		if err := objs.WriteZones(); err != nil {
+			return err
+		}
+		cur, err := objs.Load()
+		if err != nil {
+			return err
+		}
+		var errs []error
+		for name := range cur.Config.Portals {
+			if conf.TenantOf(name) != tenant {
+				continue
 			}
-			cur, err := objs.Load()
+			pairs, err := st.ActiveAllowedIPs(name, node)
 			if err != nil {
 				return err
 			}
-			sock := egress.TenantCtrlSocket(tenant)
-			node := env("CRADLE_NODE", portal.DefaultNode)
-			for name := range cur.Config.Portals {
-				if conf.TenantOf(name) != tenant {
-					continue
-				}
-				pairs, err := st.ActiveAllowedIPs(name, node)
-				if err != nil {
-					return err
-				}
-				if err := egress.Sync(ctx, sock, name, pairs); err != nil {
-					slog.Debug("syncing portal allowed set", "portal", name, "error", err)
-				}
+			err = egress.Sync(ctx, socket(tenant), name, pairs)
+			if errors.Is(err, egress.ErrNotRunning) {
+				return nil
 			}
-			return nil
-		},
-		func(ctx context.Context, tenant string) (portal.DrainBatch, error) {
-			return egress.Drain(ctx, egress.TenantCtrlSocket(tenant))
-		},
-	)
-	return p
+			errs = append(errs, err)
+		}
+		return errors.Join(errs...)
+	}
+	drain := func(ctx context.Context, tenant, ack string) (portal.DrainBatch, error) {
+		return egress.Drain(ctx, socket(tenant), ack)
+	}
+	return sync, drain
 }
 
 type portalScraper struct {

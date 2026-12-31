@@ -7,6 +7,7 @@ package egress
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -93,6 +94,9 @@ type Helper struct {
 	// Bounded in-memory rollup buffers drained by cradle daemon.
 	observed map[obsKey]*portal.ObservedDelta
 	dnsCache map[cacheKey]portal.DNSCacheDelta
+	pending  *portal.DrainBatch // handed out, but not known to be saved
+	instance string             // tells this process from the one before it
+	batches  int
 
 	// Deduplication for Collect of unresolved sets.
 	recorded map[string]map[UnresolvedEntry]time.Time // by portal
@@ -182,6 +186,14 @@ func (h *Helper) Handle(request string) error {
 	}
 	client := cmp.Or(z.ClientIdentity(l.From), l.From.String())
 
+	// The resolver may have read the zone before the rules changed. A denied
+	// lookup stays denied, as the client got no answer.
+	outdated := false
+	if l.Verdict != conf.VerdictDenied {
+		l.Verdict, l.MatchedRule = conf.MatchPortalLists(l.Name, p.Allow, p.Deny, p.Mode)
+		outdated = l.Verdict == conf.VerdictDenied
+	}
+
 	// Low-cardinality metrics.
 	m := h.metricsLocked(l.Portal)
 	m.Lookups[l.Verdict]++
@@ -249,6 +261,9 @@ func (h *Helper) Handle(request string) error {
 		if err := h.allowLocked(setName, pairs); err != nil {
 			return fmt.Errorf("allowing on %s: %w", setName, err)
 		}
+	}
+	if outdated {
+		return fmt.Errorf("%s is no longer allowed on portal %s", l.Name, l.Portal)
 	}
 	return nil
 }
@@ -345,11 +360,26 @@ func (h *Helper) allowLocked(setName string, pairs []core.PortalAllowedPair) err
 	return err
 }
 
-// Drain returns and clears the buffered observed rollups and dns_cache deltas.
-func (h *Helper) Drain() portal.DrainBatch {
+// Drain returns the buffered observed rollups and dns_cache deltas. It returns
+// the same batch again until ack is its ID.
+func (h *Helper) Drain(ack string) portal.DrainBatch {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	var batch portal.DrainBatch
+	if h.instance == "" {
+		h.instance = rand.Text()
+	}
+	if h.pending != nil {
+		if h.pending.ID != ack {
+			return *h.pending
+		}
+		h.pending = nil
+	}
+	batch := portal.DrainBatch{Instance: h.instance}
+	if len(h.observed) == 0 && len(h.dnsCache) == 0 {
+		return batch
+	}
+	h.batches++
+	batch.ID = fmt.Sprintf("%s-%d", h.instance, h.batches)
 	for _, d := range h.observed {
 		batch.Observed = append(batch.Observed, *d)
 	}
@@ -358,10 +388,41 @@ func (h *Helper) Drain() portal.DrainBatch {
 	}
 	h.observed = nil
 	h.dnsCache = nil
+	h.pending = &batch
 	return batch
 }
 
-// Sync replaces portalName's @p<idx>_allowed nftables set with pairs.
+// undrainedLocked is the pairs of portalName that p's rules allow and that the
+// daemon may not know yet.
+func (h *Helper) undrainedLocked(portalName string, p dns.Portal) []core.PortalAllowedPair {
+	var out []core.PortalAllowedPair
+	add := func(c portal.DNSCacheDelta) {
+		if c.Portal != portalName || c.ExpiresAt <= time.Now().Unix() {
+			return
+		}
+		if verdict, _ := conf.MatchPortalLists(c.Domain, p.Allow, p.Deny, conf.Enforce); verdict != conf.VerdictAllowed {
+			return
+		}
+		client, err1 := netip.ParseAddr(c.ClientIP)
+		dest, err2 := netip.ParseAddr(c.IP)
+		if err1 == nil && err2 == nil {
+			out = append(out, core.PortalAllowedPair{ClientIP: client, DestIP: dest})
+		}
+	}
+	for _, c := range h.dnsCache {
+		add(c)
+	}
+	if h.pending != nil {
+		for _, c := range h.pending.DNSCache {
+			add(c)
+		}
+	}
+	return out
+}
+
+// Sync makes portalName's @p<idx>_allowed nftables set hold pairs, and those
+// from lookups that haven't been drained. Lookups wait for it, and then follow
+// the rules it read.
 func (h *Helper) Sync(portalName string, pairs []core.PortalAllowedPair) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -376,6 +437,11 @@ func (h *Helper) Sync(portalName string, pairs []core.PortalAllowedPair) error {
 	}
 	if h.Sets == nil {
 		return nil
+	}
+	pairs = append(h.undrainedLocked(portalName, p), pairs...)
+	if len(pairs) > render.PortalSetSize {
+		log.Printf("portal %s has %d allowed pairs, more than its set can have: using the latest", portalName, len(pairs))
+		pairs = pairs[:render.PortalSetSize]
 	}
 	return h.Sets.Sync(render.PortalAllowedSet(p.Index), pairs)
 }

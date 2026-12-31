@@ -440,6 +440,9 @@ func (c *Config) checkTargets(routes []Route, visit func(string) error) error {
 				return fmt.Errorf("portal %s: not usable", r.Target)
 			}
 			if exit := p.Exit(); exit != "" {
+				if s := c.Services[exit]; s == nil || !s.IsExit() {
+					return fmt.Errorf("portal %s: not usable: it has no usable exit %s", r.Target, exit)
+				}
 				if err := visit(exit); err != nil {
 					return fmt.Errorf("portal %s: exit %s: %w", r.Target, exit, err)
 				}
