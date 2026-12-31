@@ -118,6 +118,9 @@ func TestCanReload(t *testing.T) {
 	parse := func(kind string, objs ...string) (out []conf.Object) {
 		for _, s := range objs {
 			name, rest, _ := strings.Cut(s, " ")
+			if !strings.Contains(name, ".") {
+				name = conf.FullName(name, conf.DefaultTenant)
+			}
 			o := conf.Object{Kind: kind, Name: name}
 			for kv := range strings.SplitSeq(rest, ",") {
 				if k, v, ok := strings.Cut(kv, "="); ok {
@@ -217,7 +220,7 @@ up:
   [if /sys/class/net/crn1]  ip -n cradle-rt-default addr add 10.44.1.1/24 dev n1
   [if /sys/class/net/crn1]  ip -n cradle-rt-default link set n1 up
   [if /sys/class/net/crnl2]  ip link del crnl2
-  [if /run/netns/cradle-svc-nanogpt]  ip -n cradle-svc-nanogpt -batch -
+  [if /run/netns/cradle-svc-nanogpt.default]  ip -n cradle-svc-nanogpt.default -batch -
     <<<
     addr flush dev lo to 198.18.0.0/15
     addr add 198.18.0.3/32 dev lo

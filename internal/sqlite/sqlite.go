@@ -14,7 +14,7 @@ import (
 type DB struct{ db *sql.DB }
 
 // Open opens the database at path, or makes it (root's, 0600) with schema. It
-// refuses one of another version: databases aren't migrated.
+// refuses one of another version: databases are migrated by cradle-migrate.
 func Open(path string, version int, schema string) (*DB, error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
@@ -45,7 +45,7 @@ func create(tx *sql.Tx, version int, schema string) error {
 	case have > version:
 		return fmt.Errorf("version %d is of a newer cradle", have)
 	case tables > 0:
-		return fmt.Errorf("version %d is of an older cradle, and isn't migrated: move the file away to start anew", have)
+		return fmt.Errorf("version %d is of an older cradle: run cradle-migrate, or move the file away to start anew", have)
 	}
 	_, err := tx.Exec(schema + fmt.Sprintf(`PRAGMA user_version = %d`, version))
 	return err

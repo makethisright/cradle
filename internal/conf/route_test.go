@@ -22,7 +22,7 @@ func TestRoutesPerTenant(t *testing.T) {
 	if want := map[string]string{"dev.other.network": "service mullvad.other: not usable"}; !reflect.DeepEqual(errs, want) {
 		t.Errorf("problems = %v, want %v", errs, want)
 	}
-	if got := slices.Sorted(maps.Keys(c.Services)); !slices.Equal(got, []string{"direct", "direct.acme", "direct.idle", "mullvad.acme"}) {
+	if got := slices.Sorted(maps.Keys(c.Services)); !slices.Equal(got, []string{"direct.acme", "direct.default", "direct.idle", "mullvad.acme"}) {
 		t.Errorf("services = %v", got)
 	}
 	if got := c.RouterTenants(); !slices.Equal(got, []string{"acme", "default"}) {
@@ -44,11 +44,11 @@ func TestRouteFileErrors(t *testing.T) {
 		{"x.network", "[Network]\nRoute=1.1.1.1 service:direct\n", "want a full DNS name"},
 		{"x.network", "[Network]\nRoute=a.com service:direct\nRoute=A.com. service:mullvad\n", "given twice"},
 		{"x.network", "[Network]\nRoute=default service:direct\nRoute=default service:mullvad\n", "given twice"},
-		{"x.network", "[Network]\nRoute=default service:gone\n", "service gone: not usable"},
+		{"x.network", "[Network]\nRoute=default service:gone\n", "service gone.default: not usable"},
 		{"x.network", "[Network]\nRoute=default service:nanogpt\n", "not an exit"},
-		{"x.network", "[Network]\nRoute=direct.cyac.internal service:direct\n", "can't lead to service direct"},
-		{"x.network", "[Network]\nRoute=cyac.internal service:nanogpt\n", "can't lead to service nanogpt"},
-		{"x.network", "[Network]\nRoute=nanogpt.acme.cyac.internal service:nanogpt\n", "can't lead to service nanogpt"},
+		{"x.network", "[Network]\nRoute=direct.cyac.internal service:direct\n", "can't lead to service direct.default"},
+		{"x.network", "[Network]\nRoute=cyac.internal service:nanogpt\n", "can't lead to service nanogpt.default"},
+		{"x.network", "[Network]\nRoute=nanogpt.acme.cyac.internal service:nanogpt\n", "can't lead to service nanogpt.default"},
 		{"x.network", "[Network]\nRoute=default service:direct\nEgress=drop\n", "want audit or enforce"},
 		{"x.network", "[Network]\nEgress=enforce\n", "Egress=enforce: needs a Route="},
 		{"x.service", "[Service]\nImage=i\nUnit=x.service\n", "unknown key Image="},
@@ -68,7 +68,7 @@ func TestRouteFileErrors(t *testing.T) {
 		{"x.service", "[Service]\nUnit=x.service\nDNS=1.1.1.1\n", "only applies to an exit"},
 		{"x.service", "[Service]\nUnit=x.service\nExit=wg0\nDNS=::1\n", "want an IPv4 address"},
 		{"x.service", "[Service]\nUnit=x.service\nExit=router\n", "want the interface"},
-		{"x.service", "[Service]\nUnit=x.service\nRoute=default service:x\n", "cycle: x -> x"},
+		{"x.service", "[Service]\nUnit=x.service\nRoute=default service:x\n", "cycle: x.default -> x.default"},
 		{"nanogpt.box", "[Box]\nNetwork=dev\n", "already routes nanogpt.cyac.internal"},
 	} {
 		t.Run(tc.file+"/"+tc.want, func(t *testing.T) {
@@ -76,8 +76,10 @@ func TestRouteFileErrors(t *testing.T) {
 				"dev.network": dev, "nanogpt.service": injector, "mullvad.service": tunnel,
 				tc.file: tc.content,
 			})
-			if len(errs) != 1 || !strings.Contains(errs[tc.file], tc.want) {
-				t.Errorf("problems %v, want only %s containing %q", errs, tc.file, tc.want)
+			name, kind, _ := strings.Cut(tc.file, ".")
+			key := FullName(name, DefaultTenant) + "." + kind
+			if len(errs) != 1 || !strings.Contains(errs[key], tc.want) {
+				t.Errorf("problems %v, want only %s containing %q", errs, key, tc.want)
 			}
 		})
 	}
@@ -96,15 +98,15 @@ func TestRouteCycle(t *testing.T) {
 		"dev.network": "[Network]\nRoute=default service:c\n",
 		"web.network": "[Network]\nRoute=default service:d\n",
 	})
-	for _, key := range []string{"a.service", "b.service", "c.service"} {
-		if !strings.Contains(errs[key], "cycle: a -> b -> a") {
+	for _, key := range []string{"a.default.service", "b.default.service", "c.default.service"} {
+		if !strings.Contains(errs[key], "cycle: a.default -> b.default -> a.default") {
 			t.Errorf("%s: %q", key, errs[key])
 		}
 	}
-	if len(errs) != 4 || errs["dev.network"] == "" {
+	if len(errs) != 4 || errs["dev.default.network"] == "" {
 		t.Errorf("problems = %v", errs)
 	}
-	if c.Services["d"] == nil || c.Networks["web"] == nil {
+	if c.Services["d.default"] == nil || c.Networks["web.default"] == nil {
 		t.Errorf("unrelated objects dropped: %+v", c)
 	}
 }
@@ -115,8 +117,8 @@ func TestSharedUnit(t *testing.T) {
 		"mullvad.service":      tunnel,
 		"acme/mullvad.service": tunnel,
 	})
-	for _, key := range []string{"mullvad.service", "mullvad.acme.service"} {
-		if !strings.Contains(errs[key], "more than one service: mullvad, mullvad.acme") {
+	for _, key := range []string{"mullvad.default.service", "mullvad.acme.service"} {
+		if !strings.Contains(errs[key], "more than one service: mullvad.acme, mullvad.default") {
 			t.Errorf("%s: %q", key, errs[key])
 		}
 	}
@@ -129,7 +131,7 @@ func TestBrokenDirect(t *testing.T) {
 		"direct.service": "[Service]\nUplink=averyverylongname\n",
 		"dev.network":    "[Network]\nRoute=default service:direct\n",
 	})
-	if errs["direct.service"] == "" || errs["dev.network"] != "service direct: not usable" || len(c.Services) != 0 {
+	if errs["direct.default.service"] == "" || errs["dev.default.network"] != "service direct.default: not usable" || len(c.Services) != 0 {
 		t.Errorf("problems = %v, services = %v", errs, c.Services)
 	}
 }

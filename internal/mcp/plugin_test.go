@@ -53,15 +53,15 @@ func newDaemon(t *testing.T, devRoutes ...string) *daemon {
 	d := &daemon{t: t, api: http.NewServeMux(), objects: objs, run: rn}
 	d.Plugin = New(store, objs, &firewall.Firewall{Objects: objs}, &boxes.Boxes{Objects: objs, Run: rn}, approvers(nil))
 	d.Routes(d.api, http.NewServeMux())
-	d.put(conf.KindService, "vpn", "Unit=vpn.service", "Exit=wg0")
-	d.put(conf.KindService, "api", "Unit=api.service")
+	d.put(conf.KindService, "vpn.default", "Unit=vpn.service", "Exit=wg0")
+	d.put(conf.KindService, "api.default", "Unit=api.service")
 	var settings []string
 	for _, r := range devRoutes {
 		settings = append(settings, "Route="+r)
 	}
-	d.put(conf.KindNetwork, "dev", settings...)
-	d.put(conf.KindBox, "a", "Image=i", "Network=dev")
-	d.put(conf.KindBox, "b", "Image=i", "Network=dev")
+	d.put(conf.KindNetwork, "dev.default", settings...)
+	d.put(conf.KindBox, "a.default", "Image=i", "Network=dev")
+	d.put(conf.KindBox, "b.default", "Image=i", "Network=dev")
 	return d
 }
 
@@ -98,7 +98,7 @@ func (d *daemon) routes() []string {
 		d.t.Fatal(err)
 	}
 	out := []string{}
-	for _, r := range routesOf(st.Config.Networks["dev"]) {
+	for _, r := range routesOf(st.Config.Networks["dev.default"]) {
 		out = append(out, r.Name+" "+r.Service)
 	}
 	return out
@@ -172,15 +172,15 @@ func TestApproveWhileChanging(t *testing.T) {
 		change func(*daemon)
 		err    string
 	}{
-		"unrelated":   {change: func(d *daemon) { d.put(conf.KindNetwork, "lab") }},
-		"moved":       {change: func(d *daemon) { d.put(conf.KindBox, "a", "Image=i", "Network=lab") }, err: "no longer in network dev"},
-		"sealed":      {change: func(d *daemon) { d.put(conf.KindNetwork, "dev") }, err: "sealed"},
-		"box removed": {change: func(d *daemon) { d.change(core.Change{Remove: []conf.Key{{Kind: conf.KindBox, Name: "a"}}}) }, err: "no box"},
+		"unrelated":   {change: func(d *daemon) { d.put(conf.KindNetwork, "lab.default") }},
+		"moved":       {change: func(d *daemon) { d.put(conf.KindBox, "a.default", "Image=i", "Network=lab") }, err: "no longer in network dev.default"},
+		"sealed":      {change: func(d *daemon) { d.put(conf.KindNetwork, "dev.default") }, err: "sealed"},
+		"box removed": {change: func(d *daemon) { d.change(core.Change{Remove: []conf.Key{{Kind: conf.KindBox, Name: "a.default"}}}) }, err: "no box"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := newDaemon(t, "known.com service:direct")
-			d.put(conf.KindNetwork, "lab", "Route=known.com service:direct")
-			r := d.mustAsk("a", "new.com")
+			d.put(conf.KindNetwork, "lab.default", "Route=known.com service:direct")
+			r := d.mustAsk("a.default", "new.com")
 			d.firewall = &busyFirewall{d.firewall, []func(){func() { c.change(d) }}}
 			_, err := d.decide(r.ID, true, "me")
 			routed := slices.Contains(d.routes(), "new.com direct")
@@ -209,19 +209,19 @@ func TestApproveWhileChanging(t *testing.T) {
 // An approval that was interrupted, such as by a stop of the daemon, is finished.
 func TestResume(t *testing.T) {
 	d := newDaemon(t, "known.com service:direct")
-	unsaved, saved, stale := d.mustAsk("a", "one.com"), d.mustAsk("a", "two.com"), d.mustAsk("b", "three.com")
-	revoked := d.mustAsk("a", "four.com", "five.com")
+	unsaved, saved, stale := d.mustAsk("a.default", "one.com"), d.mustAsk("a.default", "two.com"), d.mustAsk("b.default", "three.com")
+	revoked := d.mustAsk("a.default", "four.com", "five.com")
 	for _, r := range []api.Request{unsaved, saved, stale, revoked} {
 		if err := d.store.startApproval(r, "me"); err != nil {
 			t.Fatal(err)
 		}
 	}
 	d.change(core.Change{AddRules: append(rulesOf(saved), rulesOf(revoked)...)})
-	if err := d.revoke(map[string]string{"default": "me"}, api.Access{Network: "dev", Service: "direct", Name: "four.com"}); err != nil {
+	if err := d.revoke(map[string]string{"default": "me"}, api.Access{Network: "dev.default", Service: "direct.default", Name: "four.com"}); err != nil {
 		t.Fatal(err)
 	}
-	d.put(conf.KindNetwork, "lab", "Route=known.com service:direct")
-	d.put(conf.KindBox, "b", "Image=i", "Network=lab")
+	d.put(conf.KindNetwork, "lab.default", "Route=known.com service:direct")
+	d.put(conf.KindBox, "b.default", "Image=i", "Network=lab")
 	if r, _ := d.store.request(saved.ID); r.Status != api.Pending || r.By != "" {
 		t.Errorf("before the start: %+v", r)
 	}
@@ -235,7 +235,7 @@ func TestResume(t *testing.T) {
 			t.Errorf("%+v", got)
 		}
 	}
-	if got, _ := d.store.request(stale.ID); got.Status != api.Pending || !strings.Contains(got.Note, "no longer in network dev") {
+	if got, _ := d.store.request(stale.ID); got.Status != api.Pending || !strings.Contains(got.Note, "no longer in network dev.default") {
 		t.Errorf("%+v", got)
 	}
 	if got, want := d.routes(), []string{"known.com direct", "two.com direct", "five.com direct", "one.com direct"}; !slices.Equal(got, want) {
@@ -250,8 +250,8 @@ func TestResume(t *testing.T) {
 // of that name doesn't get it.
 func TestForget(t *testing.T) {
 	d := newDaemon(t, "known.com service:direct")
-	r := d.mustAsk("a", "a.com", "b.com")
-	d.mustAsk("a", "c.com")
+	r := d.mustAsk("a.default", "a.com", "b.com")
+	d.mustAsk("a.default", "c.com")
 	if _, err := d.decide(r.ID, true, "me"); err != nil {
 		t.Fatal(err)
 	}
@@ -267,28 +267,28 @@ func TestForget(t *testing.T) {
 	}
 	// Also if the name then goes to another service.
 	for _, service := range []string{"vpn", "direct"} {
-		d.put(conf.KindNetwork, "dev", "Route=known.com service:direct", "Route=b.com service:direct", "Route=a.com service:"+service)
+		d.put(conf.KindNetwork, "dev.default", "Route=known.com service:direct", "Route=b.com service:direct", "Route=a.com service:"+service)
 		if got := approvals(); !slices.Equal(got, []string{"b.com"}) {
 			t.Errorf("approvals %q", got)
 		}
 	}
 
 	// The requests go with the box, and the approvals stay with the network.
-	d.change(core.Change{Remove: []conf.Key{{Kind: conf.KindBox, Name: "a"}}})
+	d.change(core.Change{Remove: []conf.Key{{Kind: conf.KindBox, Name: "a.default"}}})
 	if all, _ := d.store.requests(); len(all) != 0 || len(approvals()) != 1 {
 		t.Errorf("requests %+v, approvals %q", all, approvals())
 	}
 
 	// So does the approval of a request whose routes were just saved. If they
 	// weren't, it goes with the box.
-	saved, unsaved := d.mustAsk("b", "saved.com"), d.mustAsk("b", "unsaved.com")
+	saved, unsaved := d.mustAsk("b.default", "saved.com"), d.mustAsk("b.default", "unsaved.com")
 	for _, r := range []api.Request{saved, unsaved} {
 		if err := d.store.startApproval(r, "me"); err != nil {
 			t.Fatal(err)
 		}
 	}
 	d.change(core.Change{AddRules: rulesOf(saved)})
-	d.change(core.Change{Remove: []conf.Key{{Kind: conf.KindBox, Name: "b"}}})
+	d.change(core.Change{Remove: []conf.Key{{Kind: conf.KindBox, Name: "b.default"}}})
 	if got := approvals(); !slices.Equal(got, []string{"b.com", "saved.com"}) {
 		t.Errorf("approvals %q", got)
 	}

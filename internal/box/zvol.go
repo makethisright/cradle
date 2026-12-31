@@ -115,13 +115,17 @@ func (s Store) RenameDataset(from, to string) error {
 		return err
 	}
 	os.Remove(s.Files(from))
+	// The rename is last, so that this can be repeated if it was cut off.
+	if err := sh.Run("zfs", "set", "mountpoint="+s.Files(to), s.dataset(from)); err != nil {
+		return err
+	}
 	if err := sh.Run("zfs", "rename", "-u", s.dataset(from), s.dataset(to)); err != nil {
 		return err
 	}
-	if err := sh.Run("zfs", "set", "mountpoint="+s.Files(to), s.dataset(to)); err != nil {
+	if err := s.Mount(to); err != nil || !s.Exists(to, Root) {
 		return err
 	}
-	return s.Mount(to)
+	return waitDevice(s.volume(to, Root))
 }
 
 // exists reports whether ds exists, failing when zfs can't say.

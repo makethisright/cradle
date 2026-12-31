@@ -5,9 +5,8 @@
 // and gives them types.
 //
 // Each object belongs to a tenant: names are unique within a tenant, and an
-// object only refers to objects of its own tenant. On the host, an
-// object goes by its full name, <name>.<tenant>, or just <name> in the
-// default tenant (see FullName).
+// object only refers to objects of its own tenant. On the host, an object goes
+// by its full name, <name>.<tenant> (see FullName).
 package conf
 
 import (
@@ -54,7 +53,8 @@ const (
 	LastMember      = 254 // to .254
 )
 
-// DefaultTenant is the tenant whose objects go by their bare names.
+// DefaultTenant is the tenant that always exists and is used when no CLI
+// tenant context is set.
 const DefaultTenant = "default"
 
 // DefaultImage is the Image= of a box created without one.
@@ -194,14 +194,10 @@ func ValidName(name string) bool { return validName.MatchString(name) }
 
 // FullName is how the object name of tenant goes on the host: in unit
 // names, netns and nft tables, disks, leases, routes and hostnames. It is
-// <name>.<tenant>, or name alone in the default tenant, so a host with
-// only that tenant names everything as before. Names hold no dot, so a
-// full name splits back unambiguously (see SplitName); it reads like a
+// always <name>.<tenant>, including in the default tenant. Names hold no dot,
+// so a full name splits back unambiguously (see SplitName); it reads like a
 // hostname, which <port>.<full name>.<root> is.
 func FullName(name, tenant string) string {
-	if tenant == DefaultTenant {
-		return name
-	}
 	return name + "." + tenant
 }
 
@@ -209,10 +205,7 @@ func FullName(name, tenant string) string {
 // name.
 func SplitName(full string) (name, tenant string, ok bool) {
 	name, tenant, dot := strings.Cut(full, ".")
-	if !dot {
-		tenant = DefaultTenant
-	}
-	ok = ValidName(name) && ValidName(tenant) && (!dot || tenant != DefaultTenant)
+	ok = dot && ValidName(name) && ValidName(tenant)
 	return name, tenant, ok
 }
 

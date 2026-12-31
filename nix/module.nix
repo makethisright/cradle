@@ -176,7 +176,7 @@ in
         example = "boxes.example.com";
         description = ''
           Root domain for the exposed ports of this host's boxes: `cradle
-          expose web app=8000` serves https://app.web.<domain>. It is the
+          expose web app=8000` serves https://app.web.default.<domain>. It is the
           endpoint `local`, the default one. Point a wildcard DNS record
           (*.<domain>) at this host. The proxy gets Let's Encrypt
           certificates on demand, using security.acme.defaults.email when
@@ -502,6 +502,7 @@ in
         serviceConfig = {
           # Up once the units of the boxes, networks and services are written.
           Type = "notify";
+          ExecStartPre = "${cfg.package}/bin/cradle-migrate";
           ExecStart = lib.escapeShellArgs (
             [
               (lib.getExe cfg.package)

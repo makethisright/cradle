@@ -10,13 +10,13 @@ import (
 )
 
 func build(settings ...string) (*conf.Service, []conf.Problem) {
-	o := conf.Object{Kind: conf.KindService, Name: "api", Settings: []conf.Setting{{Key: "Type", Value: "inject"}}}
+	o := conf.Object{Kind: conf.KindService, Name: "api.default", Settings: []conf.Setting{{Key: "Type", Value: "inject"}}}
 	for _, s := range settings {
 		k, v, _ := strings.Cut(s, "=")
 		o.Settings = append(o.Settings, conf.Setting{Key: k, Value: v})
 	}
 	c, probs := conf.Build([]conf.Object{o}, inject.Type)
-	return c.Services["api"], probs
+	return c.Services["api.default"], probs
 }
 
 func TestProcess(t *testing.T) {

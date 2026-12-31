@@ -126,7 +126,7 @@ func TestGenerateOneshotExit(t *testing.T) {
 		},
 	}
 	c, probs := conf.Build([]conf.Object{
-		{Kind: conf.KindService, Name: "mullvad", Settings: []conf.Setting{
+		{Kind: conf.KindService, Name: "mullvad.default", Settings: []conf.Setting{
 			{Key: "Type", Value: "wireguard"},
 			{Key: "ConfigFile", Value: "secret:mullvad"},
 			{Key: "Route", Value: "default service:direct"},
@@ -136,7 +136,7 @@ func TestGenerateOneshotExit(t *testing.T) {
 		t.Fatal(probs)
 	}
 	o := Generate(c, probs, "/bin/cradle")
-	got := o.Files["cradle-service@mullvad.service"]
+	got := o.Files["cradle-service@mullvad.default.service"]
 	for _, want := range []string{
 		"Type=oneshot\n",
 		"RemainAfterExit=yes\n",
@@ -170,7 +170,7 @@ func TestGenerateOwnDNS(t *testing.T) {
 		},
 	}
 	c, probs := conf.Build([]conf.Object{
-		{Kind: conf.KindService, Name: "api", Settings: []conf.Setting{
+		{Kind: conf.KindService, Name: "api.default", Settings: []conf.Setting{
 			{Key: "Type", Value: "inject"},
 			{Key: "Upstream", Value: "https://example.com"},
 			{Key: "Route", Value: "default service:direct"},
@@ -180,7 +180,7 @@ func TestGenerateOwnDNS(t *testing.T) {
 		t.Fatal(probs)
 	}
 	o := Generate(c, probs, "/bin/cradle")
-	drop := o.Files["cradle-service@api.service.d/50-cradle.conf"]
+	drop := o.Files["cradle-service@api.default.service.d/50-cradle.conf"]
 	if strings.Contains(drop, "BindReadOnlyPaths=") || strings.Contains(drop, "/etc/resolv.conf") {
 		t.Errorf("OwnDNS service drop-in should not bind-mount /etc/resolv.conf:\n%s", drop)
 	}

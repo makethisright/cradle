@@ -44,8 +44,7 @@ A tenant has its own boxes, networks and services. `default` always exists. `cra
 - Tenant names and object names must match `^[a-z][a-z0-9-]{0,30}$`.
 - Names must be unique per kind within a tenant.
 - `Network=` and `Route=` reference objects in the same tenant.
-- Host identifiers use `<name>.<tenant>`, or `<name>` in `default`.
-- Systemd units (`cradle-box@web.acme`), namespaces, nftables tables, disks, leases, CLI arguments, and hostnames (`pi.web.acme.<root domain>`) use this identifier.
+- On the host, an object's full name is `<name>.<tenant>`, also in `default`. Systemd units (`cradle-box@web.default`), namespaces, nftables tables, disks, leases, and hostnames (`pi.web.default.<root domain>`) use it.
 - Inside a box, the hostname is `<name>`.
 - Address pools are shared across all tenants (**254** networks total).
 
@@ -76,6 +75,8 @@ With context `acme`, `cradle exec web` targets `web.acme`, and `web.default` tar
 ## Systemd Units and Plans
 
 The daemon writes these units to `/run/systemd/system` when it starts and after each change:
+
+In this table, `<box>`, `<network>` and `<service>` are full names, such as `web.default`.
 
 | Unit | For | Does |
 | :--- | :--- | :--- |
@@ -118,7 +119,7 @@ Settings contain no IP addresses. The daemon assigns each object sticky numeric 
 
 ## Resizing and Removing Boxes
 
-For non-default tenants, pass `<name>.<tenant>` as `<name>`.
+For a box outside the [context](#cli-tenant-context), pass `<name>.<tenant>` as `<name>`.
 
 To resize a box:
 

@@ -63,7 +63,7 @@ func TestObjectCommands(t *testing.T) {
 		{args: "new web --network lab", networks: lab, want: []string{`POST /v1/objects/box/web.acme [{"key":"Network","value":"lab"}]`}},
 		{args: "new web", networks: lab, err: "give --network: dev, lab"},
 		{args: "new web", networks: "[]", err: "tenant acme has no network"},
-		{args: "set web.default --disk 20G --env= --autostart=false", want: []string{`PATCH /v1/objects/box/web {"Autostart":null,"DiskSize":["20G"],"Env":[]}`}},
+		{args: "set web.default --disk 20G --env= --autostart=false", want: []string{`PATCH /v1/objects/box/web.default {"Autostart":null,"DiskSize":["20G"],"Env":[]}`}},
 		{args: "set web", err: "nothing to change"},
 		{args: "rm web", want: []string{"DELETE /v1/objects/box/web.acme"}},
 		{args: "rm web --purge", want: []string{"DELETE /v1/objects/box/web.acme?purge=yes"}},
@@ -138,8 +138,8 @@ func TestTypeSettings(t *testing.T) {
 
 func TestCompleteRoute(t *testing.T) {
 	fakeDaemon(t, map[string]string{
-		"/v1/objects/network": `[{"name":"dev.acme","settings":[{"key":"Route","value":"default service:direct"},{"key":"Route","value":"a.com service:vpn"},{"key":"Route","value":"b.com service:vpn"}]},{"name":"dev"}]`,
-		"/v1/objects/service": `[{"name":"vpn.acme"},{"name":"other"}]`,
+		"/v1/objects/network": `[{"name":"dev.acme","settings":[{"key":"Route","value":"default service:direct"},{"key":"Route","value":"a.com service:vpn"},{"key":"Route","value":"b.com service:vpn"}]},{"name":"dev.default"}]`,
+		"/v1/objects/service": `[{"name":"vpn.acme"},{"name":"other.default"}]`,
 	})
 	for _, c := range []struct {
 		existing   bool

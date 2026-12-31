@@ -57,6 +57,7 @@ buildGoModule {
     "cmd/cradle"
     "cmd/cradle-init"
     "cmd/cradle-inject"
+    "cmd/cradle-migrate"
     "cmd/cradle-proxy"
     "cmd/cradle-wg"
   ];

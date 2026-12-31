@@ -41,7 +41,7 @@ func runner(t *testing.T, files map[string]string) (*Runner, *fake) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		objs = append(objs, conf.Object{Kind: kind, Name: name, Settings: settings})
+		objs = append(objs, conf.Object{Kind: kind, Name: conf.FullName(name, conf.DefaultTenant), Settings: settings})
 	}
 	c, probs := conf.Build(objs)
 	if len(probs) > 0 {
@@ -62,22 +62,22 @@ const direct = "[Network]\nRoute=default service:direct\n"
 // Stop runs what Start recorded, without the daemon.
 func TestStartStop(t *testing.T) {
 	r, f := runner(t, map[string]string{"dev.network": direct})
-	if err := r.Start(context.Background(), "network", "dev"); err != nil {
+	if err := r.Start(context.Background(), "network", "dev.default"); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.ran) == 0 || f.ran[0] != "ip link add crn0 type bridge" {
 		t.Fatalf("Up ran %q", f.ran)
 	}
 	r.Load, f.ran = nil, nil
-	if err := r.Stop("network", "dev"); err != nil {
+	if err := r.Stop("network", "dev.default"); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"ip link del crn0", "nft delete table inet cradle-net-dev", "ip link del crnl0"}
+	want := []string{"ip link del crn0", "nft delete table inet cradle-net-dev.default", "ip link del crnl0"}
 	if strings.Join(f.ran, "\n") != strings.Join(want, "\n") {
 		t.Errorf("Down ran %q, want %q", f.ran, want)
 	}
 	f.ran = nil
-	if err := r.Stop("network", "dev"); err != nil || len(f.ran) != 0 {
+	if err := r.Stop("network", "dev.default"); err != nil || len(f.ran) != 0 {
 		t.Errorf("second Stop ran %q, %v", f.ran, err)
 	}
 }
@@ -122,12 +122,12 @@ func TestReload(t *testing.T) {
 		t.Errorf("reload of a stopped router: %v", err)
 	}
 	for _, kind := range []string{"router", "network"} {
-		name := map[string]string{"router": "default", "network": "dev"}[kind]
+		name := map[string]string{"router": "default", "network": "dev.default"}[kind]
 		if err := r.Start(ctx, kind, name); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := r.Reload(ctx, "network", "dev"); err == nil {
+	if err := r.Reload(ctx, "network", "dev.default"); err == nil {
 		t.Error("reloaded a network")
 	}
 	f.ran = nil
@@ -152,11 +152,11 @@ func TestStartRefuses(t *testing.T) {
 			t.Errorf("Start(%s, %s) = %v, want %q", kind, name, err, want)
 		}
 	}
-	refuses("network", "nope", "no network nope")
-	refuses("box", "a", "no box a")
-	refuses("cyfoo", "a", "unknown kind")
+	refuses("network", "nope.default", "no network nope.default")
+	refuses("box", "a.default", "no box a.default")
+	refuses("cyfoo", "a.default", "unknown kind")
 	r.Load = func(context.Context, string, string) (*conf.Config, error) { return nil, errors.New("it is invalid") }
-	refuses("network", "bad", "it is invalid")
+	refuses("network", "bad.default", "it is invalid")
 	if err := r.Stop("network", "../x"); err == nil {
 		t.Error("Stop took a path as a name")
 	}

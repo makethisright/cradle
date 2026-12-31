@@ -99,13 +99,13 @@ The daemon writes a drop-in for each `Unit=`, and for the unit of a `Type=`, tha
 
 ```ini
 [Unit]
-BindsTo=cradle-netns@mullvad.service
-After=cradle-netns@mullvad.service cradle-dns@default.service
-Wants=cradle-attach@mullvad.service
+BindsTo=cradle-netns@mullvad.default.service
+After=cradle-netns@mullvad.default.service cradle-dns@default.service
+Wants=cradle-attach@mullvad.default.service
 
 [Service]
-NetworkNamespacePath=/run/netns/cradle-svc-mullvad
-BindReadOnlyPaths=/run/cradle-dns/mullvad.resolv.conf:/etc/resolv.conf
+NetworkNamespacePath=/run/netns/cradle-svc-mullvad.default
+BindReadOnlyPaths=/run/cradle-dns/mullvad.default.resolv.conf:/etc/resolv.conf
 InaccessiblePaths=-/run/nscd -/run/systemd/resolve/io.systemd.Resolve
 ```
 

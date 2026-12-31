@@ -40,7 +40,7 @@ func TestBoxShell(t *testing.T) {
 		t.Fatalf("wrong tenant: err=%v status=%v", err, resp)
 	}
 
-	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + Path + "/boxes/web/shell"
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + Path + "/boxes/web.default/shell"
 	ws, err := websocket.Dial(wsURL, "", srv.URL)
 	if err != nil {
 		t.Fatal(err)
