@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/makethisright/cradle/internal/api"
 	"github.com/makethisright/cradle/internal/conf"
@@ -118,7 +119,12 @@ func testPanel(t *testing.T, who admins) (*objects.Objects, *boxes.Boxes, http.H
 	}
 	bx.Report("web.default", api.State{Phase: api.Stopping, Op: api.OpCleanup, Error: "<b>boom</b>"})
 	mux := http.NewServeMux()
-	New(objs, &firewall.Firewall{Objects: objs}, objs, bx, who, secrets, creds, echo, wireguard.Type).Routes(nil, mux)
+	files := fstest.MapFS{
+		"panel.html": {Data: []byte("<!doctype html><title>panel</title>")},
+		"panel.js":   {Data: []byte("console.log('panel');")},
+		"panel.css":  {Data: []byte("body{}")},
+	}
+	New(objs, &firewall.Firewall{Objects: objs}, objs, bx, who, secrets, creds, echo, wireguard.Type).WithFiles(files).Routes(nil, mux)
 	return objs, bx, mux
 }
 
@@ -245,6 +251,15 @@ func TestAccess(t *testing.T) {
 	}
 	if csp := get(acme, "").Header().Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'self';") || strings.Contains(csp, "unsafe") {
 		t.Errorf("CSP %q", csp)
+	}
+
+	// Without panel files, asset routes return 404.
+	noFiles := http.NewServeMux()
+	New(nil, nil, nil, nil, admins{"acme"}, nil, nil).WithFiles(nil).Routes(nil, noFiles)
+	for _, p := range []string{"", "/panel.js", "/panel.css"} {
+		if w := get(noFiles, p); w.Code != http.StatusNotFound {
+			t.Errorf("without files %q: %d, want 404", p, w.Code)
+		}
 	}
 }
 

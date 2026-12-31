@@ -5,8 +5,8 @@ package panel
 import (
 	"bytes"
 	"context"
-	"embed"
 	"errors"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -20,12 +20,6 @@ import (
 
 // Path is the URL path of the admin panel on the root domain.
 const Path = "/__cradle/panel"
-
-// The page is built from web by nix/pages.nix. In a checkout, `nix run
-// .#pages` puts it into html.
-//
-//go:embed html/panel.html html/panel.js html/panel.css
-var files embed.FS
 
 // Admins authenticates requests to the admin panel.
 type Admins interface {
@@ -44,13 +38,14 @@ type Plugin struct {
 	secrets  Secrets
 	creds    Credentials
 	types    []conf.ServiceType
+	files    fs.FS
 }
 
 // New returns a panel Plugin. If admins is nil, no routes are registered. If
 // secrets is nil, the panel can't change services or secrets. If creds is nil,
 // it has no credentials.
 func New(objects core.Objects, firewall core.Firewall, services core.Services, boxes core.Boxes, admins Admins, secrets Secrets, creds Credentials, types ...conf.ServiceType) *Plugin {
-	return &Plugin{objects: objects, firewall: firewall, services: services, boxes: boxes, admins: admins, secrets: secrets, creds: creds, types: types}
+	return &Plugin{objects: objects, firewall: firewall, services: services, boxes: boxes, admins: admins, secrets: secrets, creds: creds, types: types, files: embeddedFiles}
 }
 
 // WithPortals attaches the portal policy and telemetry backend to the panel.
@@ -59,16 +54,22 @@ func (p *Plugin) WithPortals(portals core.Portals) *Plugin {
 	return p
 }
 
+// WithFiles sets the filesystem holding panel.html, panel.js and panel.css.
+func (p *Plugin) WithFiles(files fs.FS) *Plugin {
+	p.files = files
+	return p
+}
+
 func (p *Plugin) Routes(_, pages *http.ServeMux) {
 	if p.admins == nil {
 		return
 	}
 	pages.HandleFunc("GET "+Path, p.admin(func(w http.ResponseWriter, r *http.Request, _ map[string]string) {
-		serveFile(w, r, "panel.html")
+		p.serveFile(w, r, "panel.html")
 	}))
 	// Static assets are tenant-independent and shared by all users.
 	for _, name := range []string{"panel.js", "panel.css"} {
-		pages.HandleFunc("GET "+Path+"/"+name, func(w http.ResponseWriter, r *http.Request) { serveFile(w, r, name) })
+		pages.HandleFunc("GET "+Path+"/"+name, func(w http.ResponseWriter, r *http.Request) { p.serveFile(w, r, name) })
 	}
 	pages.HandleFunc("GET "+Path+"/graph", p.admin(p.showGraph))
 	pages.HandleFunc("POST "+Path+"/routes", p.action(p.setRoutes))
@@ -153,8 +154,12 @@ func (p *Plugin) showGraph(w http.ResponseWriter, r *http.Request, by map[string
 const csp = "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src data:; font-src data:; " +
 	"form-action 'none'; frame-ancestors 'none'; base-uri 'none'"
 
-func serveFile(w http.ResponseWriter, r *http.Request, name string) {
-	data, err := files.ReadFile("html/" + name)
+func (p *Plugin) serveFile(w http.ResponseWriter, r *http.Request, name string) {
+	if p.files == nil {
+		http.NotFound(w, r)
+		return
+	}
+	data, err := fs.ReadFile(p.files, name)
 	if err != nil {
 		http.NotFound(w, r)
 		return
