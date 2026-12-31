@@ -16,6 +16,7 @@ const KINDS = [
   { kind: "endpoint", title: "Endpoints", icon: "external" },
   { kind: "box", title: "Boxes", icon: "terminal" },
   { kind: "network", title: "Networks", icon: "layers" },
+  { kind: "portal", title: "Portals", icon: "layers" },
   { kind: "service", title: "Services", icon: "settings" },
   { kind: "missing", title: "Hosts without a route", icon: "alert" },
 ];
@@ -146,9 +147,14 @@ function GraphNode({ data: node }) {
         <span className="node__kind cy-mark">
           <Icon name={iconOf(node.kind)} /> {node.kind}
           {node.problems ? <Badge tone="alert">Problem</Badge> : null}
+          {node.kind === "portal" && node.portal?.undecided > 0 ? <Badge tone="caution">{node.portal.undecided} new</Badge> : null}
         </span>
         <span className="node__name">{node.name}</span>
-        <span className="node__detail">{describe(node)}</span>
+        <span className="node__detail">
+          {node.kind === "portal" && node.portal
+            ? `${describe(node)} / ${node.portal.allowed} allow, ${node.portal.denied} deny`
+            : describe(node)}
+        </span>
         {m ? (
           <span className="node__metrics">
             <span className={`node__stat node__stat--${m.load.tone}`} title={`Load ${m.load.all}`}>
@@ -326,6 +332,7 @@ function Flow() {
     event.preventDefault();
     const items = [
       { label: "New box", onSelect: () => open(BoxDialog, {}) },
+      { label: "New portal", onSelect: () => open(PortalDialog, {}) },
       ...(graph.types ? [{ label: "New service", onSelect: () => open(ServiceDialog, {}) }] : []),
       { divider: true },
       { label: "Fit view", onSelect: () => flowRef.current?.fitView({ padding: "40px", maxZoom: 1, duration: 200 }) },
@@ -469,19 +476,24 @@ const Effects = ({ of: { breaks, cut, restart } }) => (
 );
 const restartText = ({ restart }) => (restart.length ? ` Restart ${restart.join(", ")} to apply this change.` : "");
 
-// RouteDialog adds or removes routes for a network or service, keeping the
-// graph snapshot it opened with for conflict checks.
+// RouteDialog adds or removes routes for a network, service, or portal, keeping
+// the graph snapshot it opened with for conflict checks.
 function RouteDialog({ graph, from, to: target, remove, ...dialog }) {
-  const services = graph.nodes.filter((n) => n.kind === "service" && n.route && n.id !== from);
-  const [to, setTo] = useState(target ?? services[0]?.id);
-  const [text, setText] = useState(null); // null: the service's own name
-  const [sure, setSure] = useState(false);
   const client = graph.nodes.find((n) => n.id === from);
-  const service = services.find((n) => n.id === to);
-  const typed = text ?? (service && routeOf(graph, from, service.route) !== service.name ? service.route : "");
-  const names = remove ? [remove] : service ? namesIn(typed) : [];
+  const targets = graph.nodes.filter((n) => {
+    if (!n.route || n.id === from) return false;
+    if (client.kind === "portal") return n.kind === "service" && n.route === "default";
+    return n.kind === "service" || n.kind === "portal";
+  });
+  const [to, setTo] = useState(target ?? targets[0]?.id);
+  const [text, setText] = useState(null); // null: the target's own name
+  const [sure, setSure] = useState(false);
+  const dest = targets.find((n) => n.id === to);
+  const targetVal = (n) => (n ? (n.kind === "portal" ? `portal:${n.name}` : n.name) : "");
+  const typed = text ?? (dest && routeOf(graph, from, dest.route) !== targetVal(dest) ? dest.route : "");
+  const names = remove ? [remove] : dest ? (dest.kind === "portal" || client.kind === "portal" ? ["default"] : namesIn(typed)) : [];
   const changes = names
-    .map((name) => ({ name, was: routeOf(graph, from, name), to: remove ? "" : service?.name ?? "" }))
+    .map((name) => ({ name, was: routeOf(graph, from, name), to: remove ? "" : targetVal(dest) }))
     .filter((c) => c.was !== c.to);
   const boxes = boxesBehind(graph, from);
   const does = effects(graph, changes.map((c) => ({ ...c, from })));
@@ -503,11 +515,13 @@ function RouteDialog({ graph, from, to: target, remove, ...dialog }) {
     >
       {remove ? null : (
         <>
-          <Select label="To service" value={to} onChange={(id) => { setTo(id); setSure(false); }} options={services.map(serviceOption)} />
-          <Field
-            label="Names" value={typed} onChange={(e) => { setText(e.target.value); setSure(false); }} data-autofocus="" {...plain}
-            placeholder="example.com, default"
-          />
+          <Select label={client.kind === "portal" ? "To exit service" : "To target"} value={to} onChange={(id) => { setTo(id); setSure(false); }} options={targets.map(serviceOption)} />
+          {dest?.kind === "portal" || client.kind === "portal" ? null : (
+            <Field
+              label="Names" value={typed} onChange={(e) => { setText(e.target.value); setSure(false); }} data-autofocus="" {...plain}
+              placeholder="example.com, default"
+            />
+          )}
         </>
       )}
       {changes.length ? (
@@ -522,7 +536,248 @@ function RouteDialog({ graph, from, to: target, remove, ...dialog }) {
 
 const ZONE = "cyac.internal";
 const plain = { spellCheck: false, autoCapitalize: "none", autoComplete: "off" };
-const serviceOption = (n) => ({ value: n.id, label: n.name, code: n.detail });
+const serviceOption = (n) => ({ value: n.id, label: n.kind === "portal" ? `portal:${n.name}` : n.name, code: n.detail });
+
+function PortalDialog({ graph, ...dialog }) {
+  const { tenant } = graph;
+  const exits = graph.nodes.filter((n) => n.kind === "service" && n.route === "default");
+  const [name, setName] = useState("");
+  const [mode, setMode] = useState("audit");
+  const [via, setVia] = useState(exits.find((n) => n.direct)?.name ?? exits[0]?.name ?? "");
+  const send = async () => {
+    await post("/portals", { tenant, name: name.trim(), mode, via });
+    return `Created portal ${name.trim()}.`;
+  };
+  return (
+    <Dialog {...dialog} send={send} title="New portal" code={`Tenant ${tenant}`} disabled={!name.trim()}>
+      <Field label="Name" value={name} onChange={(e) => setName(e.target.value)} data-autofocus="" {...plain} code="Required" placeholder="web-egress" />
+      <Select
+        label="Mode" value={mode} onChange={setMode}
+        options={[
+          { value: "audit", label: "Audit (permissive)", code: "log unmatched traffic" },
+          { value: "enforce", label: "Enforce (default-deny)", code: "block unmatched traffic" },
+        ]}
+      />
+      <Select
+        label="Exit service" value={via} onChange={setVia}
+        options={[{ value: "", label: "None yet (fail closed)" }, ...exits.map((n) => ({ value: n.name, label: n.name, code: n.detail }))]}
+      />
+    </Dialog>
+  );
+}
+
+function RemovePortal({ graph, node, ...dialog }) {
+  const { name } = useContext(View);
+  const clients = graph.edges.filter((e) => e.kind === "route" && e.to === node.id);
+  const send = async () => {
+    await post(`/portals/${encodeURIComponent(node.id.split(":")[1])}/remove`);
+    return `Removed portal ${node.name}.`;
+  };
+  return (
+    <Dialog {...dialog} send={send} title="Remove portal" code={`Portal ${node.name}`} button="Remove" danger disabled={clients.length > 0}>
+      {clients.length
+        ? <p>Remove routes to this portal first (from <code>{clients.map((e) => name(e.from)).join(", ")}</code>).</p>
+        : <p>Deletes this portal, its rules, and its observed traffic. Its audit log is retained.</p>}
+    </Dialog>
+  );
+}
+
+// parentWildcard returns "*.<parent>" if domain has >= 3 labels.
+function parentWildcard(domain) {
+  const parts = domain.split(".");
+  return parts.length >= 3 ? `*.${parts.slice(1).join(".")}` : "";
+}
+
+function PortalPolicy({ node }) {
+  const { reload } = useContext(View);
+  const full = node.id.split(":")[1];
+  const encoded = encodeURIComponent(full);
+  const mode = node.detail === "enforce" ? "enforce" : "audit";
+  const [tab, setTab] = useState("undecided");
+  const [search, setSearch] = useState("");
+  const [pattern, setPattern] = useState("");
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [data, setData] = useState({ observed: null, rules: [], audit: [] });
+
+  const refresh = async () => {
+    try {
+      const q = new URLSearchParams({ limit: "200" });
+      if (search.trim()) q.set("search", search.trim());
+      if (tab === "undecided") {
+        q.set("kind", "domain");
+        q.set("status", "undecided");
+      } else if (tab === "ips") {
+        q.set("kind", "ip");
+      }
+      const [obsRes, rulesRes, auditRes] = await Promise.all([
+        fetch(`${PATH}/portals/${encoded}/observed?${q}`),
+        fetch(`${PATH}/portals/${encoded}/rules`),
+        fetch(`${PATH}/portals/${encoded}/audit?limit=100`),
+      ]);
+      const observed = obsRes.ok ? await obsRes.json() : null;
+      const rules = rulesRes.ok ? await rulesRes.json() : [];
+      const audit = auditRes.ok ? await auditRes.json() : [];
+      setData({ observed, rules, audit });
+      setErr("");
+    } catch (e) {
+      setErr(e.message || "Failed to load portal data.");
+    }
+  };
+
+  useEffect(() => {
+    refresh();
+  }, [full, tab, search]);
+
+  const run = async (fn) => {
+    setBusy(true);
+    setErr("");
+    try {
+      await fn();
+      await refresh();
+      reload?.();
+    } catch (e) {
+      setErr(e.message || "Action failed.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const decide = (pat, action, note = reason) => run(() => post(`/portals/${encoded}/decide`, {
+    changes: [{ pattern: pat, action, reason: note }],
+    actor: { reason: note },
+  }));
+
+  const switchMode = (next) => run(() => post(`/portals/${encoded}/mode`, { mode: next, reason }));
+
+  const allowAll = (enforce) => run(() => post(`/portals/${encoded}/allow-observed`, {
+    enforce,
+    actor: { reason: reason || "bulk allow observed traffic" },
+  }));
+
+  const obs = data.observed;
+  const tabs = [
+    { value: "undecided", label: `Undecided (${obs?.undecided ?? 0})` },
+    { value: "allowed", label: `Allowed (${data.rules.filter((r) => r.action === "allow").length})` },
+    { value: "denied", label: `Rejected (${data.rules.filter((r) => r.action === "deny").length})` },
+    { value: "ips", label: `Direct IPs (${obs?.directIPs ?? 0})` },
+    { value: "audit", label: "Audit Log" },
+  ];
+
+  const filteredRules = (action) => data.rules.filter((r) => r.action === action && (!search.trim() || r.pattern.includes(search.trim().toLowerCase())));
+
+  return (
+    <section className="section">
+      <h3>Portal policy</h3>
+      <div className="actions">
+        <Button size="s" variant={mode === "audit" ? "primary" : "secondary"} disabled={busy || mode === "audit"} onClick={() => switchMode("audit")}>
+          Audit (permissive)
+        </Button>
+        <Button size="s" variant={mode === "enforce" ? "danger" : "secondary"} disabled={busy || mode === "enforce"} onClick={() => switchMode("enforce")}>
+          Enforce (default-deny)
+        </Button>
+      </div>
+      {obs?.undecided > 0 ? (
+        <Notice tone="caution" label="Observed traffic">
+          <p>{obs.undecided} undecided {obs.undecided === 1 ? "domain" : "domains"} seen. Explicitly rejected domains stay blocked.</p>
+          <div className="actions">
+            <Button size="xs" variant="secondary" disabled={busy} onClick={() => allowAll(false)}>Allow all observed</Button>
+            {mode === "audit" ? (
+              <Button size="xs" variant="primary" disabled={busy} onClick={() => allowAll(true)}>Allow all &amp; Enforce</Button>
+            ) : null}
+          </div>
+        </Notice>
+      ) : null}
+      {err ? <Notice tone="alert">{err}</Notice> : null}
+      <Field label="Reason (optional)" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Recorded in audit log" {...plain} />
+      <form
+        className="form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (pattern.trim()) decide(pattern.trim(), "allow").then(() => setPattern(""));
+        }}
+      >
+        <InputGroup>
+          <Input value={pattern} onChange={(e) => setPattern(e.target.value)} placeholder="Add domain or *.example.com" {...plain} />
+          <Button size="s" type="submit" variant="secondary" disabled={busy || !pattern.trim()}>Allow</Button>
+          <Button size="s" type="button" variant="danger" disabled={busy || !pattern.trim()} onClick={() => decide(pattern.trim(), "deny").then(() => setPattern(""))}>Reject</Button>
+        </InputGroup>
+      </form>
+      <Tabs label="Portal data" indexed={false} value={tab} onChange={setTab} items={tabs} />
+      {tab !== "audit" ? (
+        <Input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Filter domains or IPs" {...plain} />
+      ) : null}
+      {tab === "undecided" ? (
+        obs?.items?.length ? (
+          <Table
+            label="Undecided domains"
+            columns={[{ key: "domain", label: "Domain" }, { key: "hits", label: "Hits" }, { key: "act", label: "Decision" }]}
+            rows={obs.items.map((o) => {
+              const wild = parentWildcard(o.target);
+              return {
+                domain: <><code>{o.target}</code><br /><small>{o.clients.join(", ")}</small></>,
+                hits: o.allowedCount + o.auditedCount + o.deniedCount,
+                act: (
+                  <div className="actions">
+                    <Button size="xs" variant="primary" disabled={busy} onClick={() => decide(o.target, "allow")}>Allow</Button>
+                    {wild ? <Button size="xs" variant="secondary" disabled={busy} onClick={() => decide(wild, "allow")}>Allow {wild}</Button> : null}
+                    <Button size="xs" variant="danger" disabled={busy} onClick={() => decide(o.target, "deny")}>Reject</Button>
+                  </div>
+                ),
+              };
+            })}
+          />
+        ) : <p className="empty">No undecided domains observed.</p>
+      ) : null}
+      {tab === "allowed" || tab === "denied" ? (
+        filteredRules(tab === "allowed" ? "allow" : "deny").length ? (
+          <Table
+            label={tab === "allowed" ? "Allowed rules" : "Rejected rules"}
+            columns={[{ key: "pat", label: "Pattern" }, { key: "why", label: "Context" }, { key: "act", label: "" }]}
+            rows={filteredRules(tab === "allowed" ? "allow" : "deny").map((r) => ({
+              pat: <code>{r.pattern}</code>,
+              why: <small>{r.decidedBy} ({r.decidedVia}){r.reason ? ` - ${r.reason}` : ""}</small>,
+              act: (
+                <div className="actions">
+                  <Button size="xs" variant="secondary" disabled={busy} onClick={() => decide(r.pattern, r.action === "allow" ? "deny" : "allow")}>
+                    {r.action === "allow" ? "Reject" : "Allow"}
+                  </Button>
+                  <Button size="xs" variant="ghost" disabled={busy} onClick={() => decide(r.pattern, "clear")}>Clear</Button>
+                </div>
+              ),
+            }))}
+          />
+        ) : <p className="empty">No {tab} rules.</p>
+      ) : null}
+      {tab === "ips" ? (
+        obs?.items?.length ? (
+          <Table
+            label="Direct IP attempts"
+            columns={[{ key: "dst", label: "Destination" }, { key: "hits", label: "Hits" }, { key: "verdict", label: "Last" }]}
+            rows={obs.items.map((o) => ({
+              dst: <><code>{o.target}{o.port ? `:${o.port}` : ""}</code> ({o.proto || "ip"})<br /><small>{o.clients.join(", ")}</small></>,
+              hits: o.allowedCount + o.auditedCount + o.deniedCount,
+              verdict: o.lastVerdict,
+            }))}
+          />
+        ) : <p className="empty">No direct-to-IP bypass attempts recorded.</p>
+      ) : null}
+      {tab === "audit" ? (
+        data.audit.length ? (
+          <Table
+            label="Audit log"
+            columns={[{ key: "ev", label: "Event" }, { key: "who", label: "Actor" }]}
+            rows={data.audit.map((e) => ({
+              ev: <><code>{e.eventType}</code> {e.pattern ? <code>{e.pattern}</code> : null} {e.oldValue && e.newValue ? `${e.oldValue} -> ${e.newValue}` : e.newValue || e.oldValue}</>,
+              who: <small>{e.actor} ({e.source}){e.reason ? ` - ${e.reason}` : ""}</small>,
+            }))}
+          />
+        ) : <p className="empty">No audit entries yet.</p>
+      ) : null}
+    </section>
+  );
+}
 
 // SecretValue accepts a single line because password inputs silently strip newlines.
 function SecretValue({ value, onChange, onMultiline, instead = " Use cradle secret set.", ...rest }) {
@@ -1401,6 +1656,7 @@ function Details() {
         {node ? (
           <>
             {node.kind === "box" ? <BoxMetrics node={node} /> : null}
+            {node.kind === "portal" ? <PortalPolicy node={node} /> : null}
             <Rows title="Units" rows={node.units} />
             <Edges title="Leads to" edges={graph.edges.filter((e) => e.from === node.id)} end="to" />
             {node.kind === "box" ? <BoxPorts node={node} /> : null}
@@ -1571,7 +1827,7 @@ function Panel() {
         shell: () => setShell({ id: name, name: node.name }),
         route: () => open(RouteDialog, { from: node.id }),
         edit: () => open(box ? BoxDialog : ServiceDialog, { node }),
-        remove: () => open(box ? RemoveBox : RemoveService, { node, remove: true }),
+        remove: () => open(box ? RemoveBox : kind === "portal" ? RemovePortal : RemoveService, { node, remove: true }),
       };
       if (dialogs[action]) dialogs[action]();
       else run(`/${path}/${name}/${action}`, `${node.name}: ${action} requested.`);
@@ -1632,7 +1888,7 @@ function Panel() {
   const all = graph ? problems(graph) : [];
   const newItems = useMemo(() => {
     if (!graph) return [];
-    const items = [{ value: "box", label: "Box" }];
+    const items = [{ value: "box", label: "Box" }, { value: "portal", label: "Portal" }];
     if (graph.types) items.push({ value: "service", label: "Service" });
     if (graph.secrets || graph.credentials) {
       items.push({ divider: true });
@@ -1642,7 +1898,7 @@ function Panel() {
     return items;
   }, [graph]);
   const openNew = (kind) => {
-    const dialogs = { box: BoxDialog, service: ServiceDialog, secret: SecretDialog, credential: CredentialDialog };
+    const dialogs = { box: BoxDialog, portal: PortalDialog, service: ServiceDialog, secret: SecretDialog, credential: CredentialDialog };
     if (dialogs[kind]) shown.open(dialogs[kind], {});
   };
   const find = (text) => {

@@ -1,6 +1,7 @@
 package dns
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -13,16 +14,20 @@ import (
 	"github.com/makethisright/cradle/internal/render"
 )
 
-// Lookup is what a box learns from an answer.
+// Lookup is what a client learns from a portal-evaluated DNS answer.
 type Lookup struct {
-	From      netip.Addr   `json:"from"`
-	Name      string       `json:"name"`
-	Type      string       `json:"type"`
-	Addresses []netip.Addr `json:"addresses"`
+	Portal      string       `json:"portal"`
+	From        netip.Addr   `json:"from"`
+	Name        string       `json:"name"`
+	Type        string       `json:"type"`
+	Addresses   []netip.Addr `json:"addresses,omitempty"`
+	Verdict     string       `json:"verdict"` // allowed, audited, denied
+	MatchedRule string       `json:"matchedRule,omitempty"`
+	DurationMs  float64      `json:"durationMs,omitempty"`
 }
 
-// longestTTL makes an address leave a box's cache well before it leaves
-// the set of addresses the box may connect to.
+// longestTTL makes an address leave a client's cache well before it leaves
+// the router's portal set.
 const longestTTL = uint32(render.ResolvedFor / 2 / time.Second)
 
 // maxAddresses is more than any useful answer has. Without a limit, one box
@@ -34,30 +39,65 @@ const maxAddresses = 64
 // use its own resolver. It uses the system's if the name doesn't exist.
 const firefoxCanary = "use-application-dns.net."
 
-// report tells the egress helper what ans says before from, a box of
-// client, gets it. If that fails and client enforces it, the answer is a
-// failure: connections to its addresses would be dropped.
-func (s *Server) report(client *Client, from netip.Addr, h dnsmessage.Header, q *dnsmessage.Question, ans []byte) []byte {
-	if client.Egress == "" || ans == nil {
-		return ans
+// resolvePortal evaluates q against client's portal, forwards allowed/audited
+// queries through the portal's exit, and reports the lookup to cradle-egress.
+func (s *Server) resolvePortal(ctx context.Context, z Zone, client *Client, from netip.Addr, h dnsmessage.Header, q *dnsmessage.Question, query []byte) []byte {
+	start := time.Now()
+	domain := strings.TrimSuffix(strings.ToLower(q.Name.String()), ".")
+	qtype := strings.TrimPrefix(q.Type.String(), "Type")
+
+	portal, ok := z.Portals[client.Portal]
+	if !ok || portal.Exit == "" {
+		s.reportLookup(Lookup{
+			Portal: client.Portal, From: from, Name: domain, Type: qtype,
+			Verdict: conf.VerdictDenied, DurationMs: float64(time.Since(start).Microseconds()) / 1000,
+		})
+		return reply(h, q, dnsmessage.RCodeRefused, nil)
+	}
+
+	verdict, matched := conf.MatchPortalLists(domain, portal.Allow, portal.Deny, portal.Mode)
+	if verdict == conf.VerdictDenied {
+		s.reportLookup(Lookup{
+			Portal: client.Portal, From: from, Name: domain, Type: qtype,
+			Verdict: conf.VerdictDenied, MatchedRule: matched,
+			DurationMs: float64(time.Since(start).Microseconds()) / 1000,
+		})
+		return reply(h, q, dnsmessage.RCodeRefused, nil)
+	}
+
+	ans := s.forward(ctx, z, portal.Exit, h, q, query)
+	if ans == nil {
+		return nil
 	}
 	capped, addrs, err := learn(ans)
 	if err == nil {
 		ans = capped
 	}
-	// Also after an error, so that the lookup is recorded.
+	durMs := float64(time.Since(start).Microseconds()) / 1000
 	if s.Resolved == nil {
-		err = errors.New("no egress helper")
+		err = errors.Join(err, errors.New("no egress helper"))
 	} else {
-		err = errors.Join(err, s.Resolved(Lookup{from, strings.ToLower(q.Name.String()), strings.TrimPrefix(q.Type.String(), "Type"), addrs}))
+		err = errors.Join(err, s.Resolved(Lookup{
+			Portal: client.Portal, From: from, Name: domain, Type: qtype,
+			Addresses: addrs, Verdict: verdict, MatchedRule: matched, DurationMs: durMs,
+		}))
 	}
 	if err != nil {
-		s.logf("reporting %s %s for %s: %v", q.Name, q.Type, from, err)
-		if client.Egress == conf.Enforce {
+		s.logf("reporting %s %s for %s on portal %s: %v", q.Name, q.Type, from, client.Portal, err)
+		if portal.Mode == conf.Enforce {
 			return reply(h, q, dnsmessage.RCodeServerFailure, nil)
 		}
 	}
 	return ans
+}
+
+func (s *Server) reportLookup(l Lookup) {
+	if s.Resolved == nil {
+		return
+	}
+	if err := s.Resolved(l); err != nil {
+		s.logf("reporting denied %s %s for %s on portal %s: %v", l.Name, l.Type, l.From, l.Portal, err)
+	}
 }
 
 // learn returns msg with no TTL over longestTTL, and every IPv4 address in
@@ -108,18 +148,13 @@ func hints(r *dnsmessage.SVCBResource) []netip.Addr {
 	return out
 }
 
-// Boxes is the names of the boxes whose lookups are reported, by address.
-func (z Zone) Boxes() map[netip.Addr]string {
-	out := map[netip.Addr]string{}
+// ClientIdentity returns the canonical client label ("box:<name>" or
+// "service:<name>") for source IP addr, or "" if unknown.
+func (z Zone) ClientIdentity(addr netip.Addr) string {
 	for _, cl := range z.Clients {
-		if cl.Egress == "" {
-			continue
-		}
-		for name, addr := range cl.Names {
-			if box, ok := strings.CutSuffix(name, "."+zone); ok && cl.From.Contains(addr) {
-				out[addr] = box
-			}
+		if id, ok := cl.Identities[addr]; ok {
+			return id
 		}
 	}
-	return out
+	return ""
 }

@@ -63,8 +63,8 @@ func (p *Plugin) setRoutes(r *http.Request, by map[string]string) error {
 	switch {
 	case by[tenant] == "":
 		return errNotFound
-	case kind != conf.KindNetwork && kind != conf.KindService:
-		return errors.New("only a network or a service has routes")
+	case kind != conf.KindNetwork && kind != conf.KindService && kind != conf.KindPortal:
+		return errors.New("only a network, service or portal has routes")
 	case len(req.Changes) == 0:
 		return errors.New("enter a name")
 	}
@@ -79,21 +79,25 @@ func (p *Plugin) setRoutes(r *http.Request, by map[string]string) error {
 		}
 		seen[c.Name] = true
 	}
-	service := func(name string) core.Ref {
-		return core.Ref{Kind: conf.KindService, Name: conf.FullName(name, tenant)}
+	targetRef := func(s string) core.Ref {
+		if p, ok := strings.CutPrefix(s, conf.KindPortal+":"); ok {
+			return core.Ref{Kind: conf.KindPortal, Name: conf.FullName(p, tenant)}
+		}
+		s = strings.TrimPrefix(s, conf.KindService+":")
+		return core.Ref{Kind: conf.KindService, Name: conf.FullName(s, tenant)}
 	}
 	err = core.UpdateRules(p.firewall, tenant, func(rules []core.Rule) (add, remove []core.Rule, err error) {
 		for _, c := range req.Changes {
 			rule := core.Rule{From: from, Name: c.Name}
 			i := slices.IndexFunc(rules, rule.Replaces)
-			if i < 0 && c.Was != "" || i >= 0 && (c.Was == "" || rules[i].To != service(c.Was)) {
+			if i < 0 && c.Was != "" || i >= 0 && (c.Was == "" || rules[i].To != targetRef(c.Was)) {
 				return nil, nil, httpapi.Error{Code: http.StatusConflict, Err: fmt.Errorf("route for %s changed; nothing was saved", c.Name)}
 			}
 			if i >= 0 {
 				remove = append(remove, rules[i])
 			}
 			if c.To != "" {
-				rule.To = service(c.To)
+				rule.To = targetRef(c.To)
 				add = append(add, rule)
 			}
 		}

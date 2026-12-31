@@ -162,7 +162,7 @@ func (p *Plugin) accessPage(by map[string]string, id int64) (api.AccessPage, err
 			continue
 		}
 		for _, r := range c.Networks[name].Routes {
-			a := api.Access{Network: name, Service: r.Service, Name: cmp.Or(r.Name, conf.DefaultRoute)}
+			a := api.Access{Network: name, Service: r.Target, Name: cmp.Or(r.Name, conf.DefaultRoute)}
 			if i := slices.IndexFunc(approvals, func(v api.Access) bool { return sameRoute(v, a) }); i >= 0 {
 				a = approvals[i]
 			}

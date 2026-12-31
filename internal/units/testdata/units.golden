@@ -186,8 +186,7 @@ MemoryMax=256M
 TasksMax=64
 RuntimeDirectory=cradle-egress/acme
 RuntimeDirectoryMode=0700
-LogsDirectory=cradle-egress/acme
-LogsDirectoryMode=0700
+NetworkNamespacePath=/run/netns/cradle-rt-acme
 
 ==> cradle-egress@default.service <==
 # Written by cradle.service, which replaces any changes.
@@ -224,8 +223,7 @@ MemoryMax=256M
 TasksMax=64
 RuntimeDirectory=cradle-egress/default
 RuntimeDirectoryMode=0700
-LogsDirectory=cradle-egress/default
-LogsDirectoryMode=0700
+NetworkNamespacePath=/run/netns/cradle-rt-default
 
 ==> cradle-map@acme.service <==
 # Written by cradle.service, which replaces any changes.

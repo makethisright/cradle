@@ -1,6 +1,6 @@
 # PostgreSQL Storage
 
-Status: **draft**.
+Status: **deferred** (future milestone; `cradle` stays on SQLite for now, with [Portals](portals.md) keeping the schema, `node` column, and storage interfaces PostgreSQL-ready).
 
 `cradle` replaces its three local SQLite files (`state.db`, `tokens.db`, `requests.db`) and flat JSONL egress logs (`/var/log/cradle-egress/...`) with a single PostgreSQL database.
 
@@ -200,7 +200,7 @@ Because `mcp` and `core` now live in the same database, the existing `approving`
 
 ### `portal`
 
-Defined in full in [Portals](portals.md#database-schema-portal-schema): `portal.rules`, `portal.audit_log`, `portal.observed`, and `portal.dns_cache`. Raw per-lookup logs go to structured stdout/journald (for VictoriaLogs / Vector / SIEM), and time-series rates go to Prometheus `/metrics` (for VictoriaMetrics / Prometheus), keeping PostgreSQL purely OLTP and compact inventory.
+Defined in full in [Portals](portals.md#database-schema-varlibcradleportalsdb): `portal.rules`, `portal.audit_log`, `portal.observed`, and `portal.dns_cache`. Raw per-lookup logs go to structured stdout/journald (for VictoriaLogs / Vector / SIEM), and time-series rates go to Prometheus `/metrics` (for VictoriaMetrics / Prometheus), keeping PostgreSQL purely OLTP and compact inventory.
 
 ## Configuration and NixOS
 

@@ -55,7 +55,7 @@ func TestAssign(t *testing.T) {
 // networks with that route, and stays when others go.
 func TestVIPs(t *testing.T) {
 	p := Pools{}
-	viaA, viaB := conf.Route{Name: "x.com", Service: "a"}, conf.Route{Name: "x.com", Service: "b"}
+	viaA, viaB := conf.Route{Name: "x.com", Kind: conf.KindService, Target: "a"}, conf.Route{Name: "x.com", Kind: conf.KindService, Target: "b"}
 	assign := func(networks map[string]*conf.Network) *conf.Config {
 		t.Helper()
 		c := &conf.Config{Networks: networks, Services: map[string]*conf.Service{
@@ -69,7 +69,7 @@ func TestVIPs(t *testing.T) {
 	c := assign(map[string]*conf.Network{
 		"one":   {Name: "one", Routes: []conf.Route{viaA}},
 		"two":   {Name: "two", Routes: []conf.Route{viaA}},
-		"three": {Name: "three", Routes: []conf.Route{viaB, {Service: "a"}}},
+		"three": {Name: "three", Routes: []conf.Route{viaB, {Kind: conf.KindService, Target: "a"}}},
 	})
 	if len(c.VIPs) != 2 || c.VIPs[viaA].String() != "198.18.0.1" || c.VIPs[viaB].String() != "198.18.0.2" {
 		t.Errorf("VIPs = %v", c.VIPs)

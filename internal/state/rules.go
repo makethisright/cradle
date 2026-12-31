@@ -97,7 +97,7 @@ func putRoutes(before *core.State, c core.Change) (core.Change, error) {
 		if err != nil || !slices.Contains(core.RouteRules(o), r) {
 			continue // there is no such rule
 		}
-		if err := o.Detach(conf.NameOf(r.To.Name), []string{r.Name}); err != nil {
+		if err := o.Detach(r.To.Kind+":"+conf.NameOf(r.To.Name), []string{r.Name}); err != nil {
 			return c, err
 		}
 		save(o)
@@ -115,7 +115,7 @@ func putRoutes(before *core.State, c core.Change) (core.Change, error) {
 		} else if !ok {
 			continue
 		}
-		if err := o.Attach(conf.NameOf(r.To.Name), []string{r.Name}, false); err != nil {
+		if err := o.Attach(r.To.Kind+":"+conf.NameOf(r.To.Name), []string{r.Name}, false); err != nil {
 			return c, err
 		}
 		if !slices.Contains(core.RouteRules(o), r) { // such as one with a port, or a name that isn't in lower case

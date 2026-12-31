@@ -90,54 +90,102 @@ func TestReport(t *testing.T) {
 		}
 		return m.RCode
 	}
+	saveZone := func(r *routerServer) {
+		data, err := json.Marshal(r.zone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(r.File, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		r.Server = &Server{File: r.File, Forward: r.Forward, Resolved: r.Resolved}
+	}
+
 	r := newRouterServer(t)
 	r.answers["direct Example.com."] = "1.0.0.1"
 	r.answers["direct example.com."] = "1.0.0.1"
+	r.answers["direct sub.example.com."] = "1.0.0.2"
+	r.answers["direct ads.example.com."] = "1.0.0.3"
 	var got []Lookup
 	var fail error
 	r.Resolved = func(l Lookup) error { got = append(got, l); return fail }
 
-	if rcode := ask(r, devBox, "Example.com."); rcode != dnsmessage.RCodeSuccess {
-		t.Errorf("got %v", rcode)
-	}
-	if rcode := ask(r, devBox, firefoxCanary); rcode != dnsmessage.RCodeNameError {
-		t.Errorf("Firefox's canary: got %v", rcode)
-	}
-	want := []Lookup{
-		{devBox, "example.com.", "A", []netip.Addr{netip.MustParseAddr("1.0.0.1")}},
-		{devBox, firefoxCanary, "A", []netip.Addr{}},
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("reported %v, want %v", got, want)
+	// Without a portal, lookups bypass reporting and enforcement completely.
+	if rcode := ask(r, devBox, "Example.com."); rcode != dnsmessage.RCodeSuccess || len(got) != 0 {
+		t.Fatalf("bypass: rcode=%v, reported=%v", rcode, got)
 	}
 
-	// A failed report fails the lookup only if the network enforces it.
-	fail = errors.New("no set")
-	if rcode := ask(r, devBox, "example.com."); rcode != dnsmessage.RCodeSuccess {
-		t.Errorf("audit: got %v", rcode)
+	// Route devBox's network through a portal in audit mode with explicit deny.
+	r.zone.Portals = map[string]Portal{
+		"web-egress": {
+			Index: 0,
+			Mode:  conf.Audit,
+			Exit:  "direct",
+			Allow: []string{"*.example.com"},
+			Deny:  []string{"ads.example.com"},
+		},
 	}
 	for i := range r.zone.Clients {
-		if r.zone.Clients[i].Egress != "" {
-			r.zone.Clients[i].Egress = conf.Enforce
+		if r.zone.Clients[i].From.Contains(devBox) {
+			r.zone.Clients[i].Default = ""
+			r.zone.Clients[i].Portal = "web-egress"
 		}
 	}
-	data, err := json.Marshal(r.zone)
-	if err != nil {
-		t.Fatal(err)
+	saveZone(r)
+
+	// Unmatched apex in audit mode -> audited + allowed through.
+	if rcode := ask(r, devBox, "Example.com."); rcode != dnsmessage.RCodeSuccess {
+		t.Errorf("audit unmatched: got %v", rcode)
 	}
-	if err := os.WriteFile(r.File, data, 0o644); err != nil {
-		t.Fatal(err)
+	// Wildcard allow -> allowed.
+	if rcode := ask(r, devBox, "sub.example.com."); rcode != dnsmessage.RCodeSuccess {
+		t.Errorf("wildcard allow: got %v", rcode)
 	}
-	r.Server = &Server{File: r.File, Forward: r.Forward, Resolved: r.Resolved} // reads the zone again
-	if rcode := ask(r, devBox, "example.com."); rcode != dnsmessage.RCodeServerFailure {
-		t.Errorf("enforce: got %v", rcode)
+	// Explicit deny blocks even in audit mode.
+	if rcode := ask(r, devBox, "ads.example.com."); rcode != dnsmessage.RCodeRefused {
+		t.Errorf("explicit deny in audit: got %v", rcode)
+	}
+	// Firefox canary returns NXDOMAIN and is not logged as portal traffic.
+	if rcode := ask(r, devBox, firefoxCanary); rcode != dnsmessage.RCodeNameError {
+		t.Errorf("Firefox canary: got %v", rcode)
+	}
+	if len(got) != 3 {
+		t.Fatalf("got %d lookups, want 3: %+v", len(got), got)
+	}
+	if got[0].Verdict != conf.VerdictAudited || got[0].Name != "example.com" || !reflect.DeepEqual(got[0].Addresses, []netip.Addr{netip.MustParseAddr("1.0.0.1")}) {
+		t.Errorf("got[0] = %+v", got[0])
+	}
+	if got[1].Verdict != conf.VerdictAllowed || got[1].MatchedRule != "*.example.com" {
+		t.Errorf("got[1] = %+v", got[1])
+	}
+	if got[2].Verdict != conf.VerdictDenied || got[2].MatchedRule != "ads.example.com" {
+		t.Errorf("got[2] = %+v", got[2])
 	}
 
-	// A service's lookups aren't reported.
+	// A failed helper report fails the lookup only in enforce mode.
+	fail = errors.New("no set")
+	if rcode := ask(r, devBox, "example.com."); rcode != dnsmessage.RCodeSuccess {
+		t.Errorf("audit helper failure: got %v", rcode)
+	}
+	p := r.zone.Portals["web-egress"]
+	p.Mode = conf.Enforce
+	r.zone.Portals["web-egress"] = p
+	saveZone(r)
+	// Unmatched domain is REFUSED in enforce mode.
+	if rcode := ask(r, devBox, "example.com."); rcode != dnsmessage.RCodeRefused {
+		t.Errorf("enforce unmatched: got %v", rcode)
+	}
+	// Allowed domain fails with SERVFAIL when helper errors in enforce mode.
+	if rcode := ask(r, devBox, "sub.example.com."); rcode != dnsmessage.RCodeServerFailure {
+		t.Errorf("enforce helper failure: got %v", rcode)
+	}
+
+	// A service bypassing portals isn't reported.
 	got = nil
+	fail = nil
 	r.answers["mullvad example.com."] = "1.0.0.1"
 	service := r.zone.Clients[slices.IndexFunc(r.zone.Clients, func(c Client) bool { return c.Default == "mullvad" })].From.Addr()
 	if rcode := ask(r, service, "example.com."); rcode != dnsmessage.RCodeSuccess || len(got) > 0 {
-		t.Errorf("service: got %v, reported %v", rcode, got)
+		t.Errorf("service bypass: got %v, reported %v", rcode, got)
 	}
 }

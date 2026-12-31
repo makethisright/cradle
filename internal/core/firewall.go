@@ -72,7 +72,7 @@ func RouteRules(o conf.Object) []Rule {
 	for _, r := range o.Routes() {
 		out = append(out, Rule{
 			From: Ref{Kind: o.Kind, Name: o.Name}, Name: cmp.Or(r.Name, conf.DefaultRoute),
-			To: Ref{Kind: conf.KindService, Name: r.Service},
+			To: Ref{Kind: r.Kind, Name: r.Target},
 		})
 	}
 	return out

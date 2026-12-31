@@ -152,12 +152,11 @@ func mapper(tenant, cradle string) string {
 	return u.b.String()
 }
 
-// egress runs in the host's netns, where the boxes' ports are.
+// egress runs in tenant's router netns, where the portal sets live.
 func egress(tenant, cradle string) string {
 	u := header("cradle egress audit of tenant " + tenant)
 	helper(u, "egress", tenant, cradle)
-	u.set("LogsDirectory", "cradle-egress/"+tenant)
-	u.set("LogsDirectoryMode", "0700")
+	u.set("NetworkNamespacePath", render.NetnsPath(render.RouterNetns(tenant)))
 	return u.b.String()
 }
 

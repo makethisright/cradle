@@ -1,0 +1,80 @@
+package state
+
+import (
+	"database/sql"
+	"path/filepath"
+	"testing"
+
+	"github.com/makethisright/cradle/internal/conf"
+)
+
+func TestReplaceEgress(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	network := func(name string, settings ...conf.Setting) conf.Object {
+		return conf.Object{Kind: conf.KindNetwork, Name: name, Settings: settings}
+	}
+	route := conf.Setting{Key: "Route", Value: "default service:direct"}
+	audit, enforce := conf.Setting{Key: "Egress", Value: "audit"}, conf.Setting{Key: "Egress", Value: "enforce"}
+	named := conf.Setting{Key: "Route", Value: "a.com service:direct"}
+	if err := s.Tx(func(tx *sql.Tx) error {
+		if err := addTenant(tx, "acme"); err != nil {
+			return err
+		}
+		for _, o := range []conf.Object{
+			network("audited", route, audit),
+			network("strict.acme", named, route, enforce),
+			network("plain", route),
+			network("names", named, enforce),
+			network("a-network-with-the-longest-name", route, audit),
+			network("taken", route, audit),
+			{Kind: conf.KindPortal, Name: "taken-egress"},
+			{Kind: conf.KindBox, Name: "web", Settings: []conf.Setting{{Key: "Image", Value: "i"}, {Key: "Network", Value: "audited"}}},
+		} {
+			if err := saveObject(tx, o); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	for range 2 { // the second time, there is nothing to replace
+		if s, err = Open(path); err != nil {
+			t.Fatal(err)
+		}
+		st := load(t, s)
+		if len(st.Problems) > 0 {
+			t.Errorf("problems: %v", st.Problems)
+		}
+		if len(st.Config.Portals) != 5 || st.Config.Boxes["web"] == nil {
+			t.Errorf("portals %v, boxes %v", st.Config.Portals, st.Config.Boxes)
+		}
+		for name, want := range map[string]struct{ portal, mode, exit string }{
+			"audited":                         {"audited-egress", conf.Audit, "direct"},
+			"strict.acme":                     {"strict-egress.acme", conf.Enforce, "direct.acme"},
+			"a-network-with-the-longest-name": {"a-network-with-the-l-egress", conf.Audit, "direct"},
+			"taken":                           {"taken-egress-2", conf.Audit, "direct"},
+			"plain":                           {},
+			"names":                           {},
+		} {
+			var got string
+			for _, r := range st.Config.Networks[name].Routes {
+				if r.IsPortal() {
+					got = r.Target
+				}
+			}
+			if got != want.portal {
+				t.Errorf("%s has portal %q, want %q", name, got, want.portal)
+			} else if p := st.Config.Portals[got]; got != "" && (p.Mode != want.mode || p.Exit() != want.exit) {
+				t.Errorf("%s: %+v", name, p)
+			}
+		}
+		s.Close()
+	}
+}
