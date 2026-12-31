@@ -19,6 +19,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/makethisright/cradle/internal/gatewaydns"
 )
 
 func main() {
@@ -71,12 +73,12 @@ func handler(upstream, header, value, dnsServer string) (http.Handler, error) {
 	if header == "" {
 		return nil, errors.New("-header is required")
 	}
-	dnsAddr, err := parseDNS(dnsServer)
+	dnsAddr, err := gatewaydns.ParseServer(dnsServer)
 	if err != nil {
 		return nil, err
 	}
 	return &httputil.ReverseProxy{
-		Transport: transport(dnsAddr),
+		Transport: gatewaydns.Transport(dnsAddr),
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(u) // also sends the upstream's Host
 			r.Out.Header.Set(header, value)

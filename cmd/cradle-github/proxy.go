@@ -29,12 +29,11 @@ const (
 )
 
 const (
-	maxRewriteBody   = 12 << 20 // 12 MiB cap for JSON URL rewriting (handles large /releases?per_page=100)
-	maxRewriteActive = 4        // bound concurrent buffered JSON rewrites under MemoryMax=256M
 	// enterpriseVersion is injected into /api/v3/meta responses when serving a
 	// non-github.com host so gh CLI's feature detection (issue/PR search, labels,
 	// workflow run) does not fail with "malformed version: ".
 	enterpriseVersion = "3.21.0"
+	maxMetaBody       = 4 << 20
 )
 
 var validGitSegment = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
@@ -55,7 +54,6 @@ type boxProxy struct {
 	caPEM       []byte
 	token       func(context.Context) (string, error)
 	transport   http.RoundTripper
-	rewriteSem  chan struct{}
 }
 
 type routeContextKey struct{}
@@ -91,7 +89,6 @@ func newBoxProxy(primaryHost, githubRaw, apiRaw, uploadsRaw string, caPEM []byte
 		caPEM:       caPEM,
 		token:       token,
 		transport:   transport,
-		rewriteSem:  make(chan struct{}, maxRewriteActive),
 	}, nil
 }
 
@@ -396,40 +393,38 @@ func (p *boxProxy) modifyResponse(resp *http.Response) error {
 		return nil
 	}
 
-	// Bound concurrent buffered JSON rewrites to stay within MemoryMax.
-	select {
-	case p.rewriteSem <- struct{}{}:
-		defer func() { <-p.rewriteSem }()
-	case <-resp.Request.Context().Done():
-		return resp.Request.Context().Err()
+	if injectMetaVersion {
+		if err := addEnterpriseVersion(resp); err != nil {
+			return err
+		}
 	}
+	if rewriteURLs {
+		resp.Body = newURLRewriter(resp.Body, urlPrefix{apiBase, apiReplacement}, urlPrefix{uploadsBase, uploadsReplacement})
+	}
+	resp.ContentLength = -1
+	resp.Header.Del("Content-Length")
+	return nil
+}
 
-	origBody := resp.Body
-	body, err := io.ReadAll(io.LimitReader(origBody, maxRewriteBody+1))
+// addEnterpriseVersion adds the installed_version that GitHub Enterprise has,
+// and github.com doesn't, to a /meta response.
+func addEnterpriseVersion(resp *http.Response) error {
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxMetaBody+1))
+	resp.Body.Close()
 	if err != nil {
-		origBody.Close()
 		return err
 	}
-	if len(body) > maxRewriteBody {
-		// Too large to rewrite in memory; stream the entire response unchanged.
-		resp.Body = struct {
-			io.Reader
-			io.Closer
-		}{
-			Reader: io.MultiReader(bytes.NewReader(body), origBody),
-			Closer: origBody,
-		}
-		return nil
+	if len(body) > maxMetaBody {
+		return fmt.Errorf("/meta response is over %d bytes", maxMetaBody)
 	}
-	origBody.Close()
-
-	rewritten, changed := rewriteJSONBody(body, apiBase, apiReplacement, uploadsBase, uploadsReplacement, injectMetaVersion)
-	if changed {
-		body = rewritten
+	var meta map[string]json.RawMessage
+	if json.Unmarshal(body, &meta) == nil && meta != nil && meta["installed_version"] == nil {
+		meta["installed_version"] = json.RawMessage(strconv.Quote(enterpriseVersion))
+		if body, err = json.Marshal(meta); err != nil {
+			return err
+		}
 	}
 	resp.Body = io.NopCloser(bytes.NewReader(body))
-	resp.ContentLength = int64(len(body))
-	resp.Header.Set("Content-Length", strconv.Itoa(len(body)))
 	return nil
 }
 
@@ -455,81 +450,6 @@ func isRewritableJSON(ct string) bool {
 		}
 	}
 	return true
-}
-
-// rewriteJSONBody rewrites only JSON string fields named "url" or ending in
-// "_url" so user content (issue bodies, file contents, commit messages) is
-// untouched. When injectMetaVersion is true, it also adds "installed_version"
-// if absent on a top-level JSON object.
-func rewriteJSONBody(body []byte, apiBase, apiReplacement, uploadsBase, uploadsReplacement string, injectMetaVersion bool) ([]byte, bool) {
-	if !injectMetaVersion && !bytes.Contains(body, []byte(apiBase)) && !bytes.Contains(body, []byte(uploadsBase)) {
-		return body, false
-	}
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.UseNumber()
-	var v any
-	if err := dec.Decode(&v); err != nil {
-		return body, false
-	}
-	changed := false
-	if injectMetaVersion {
-		if obj, ok := v.(map[string]any); ok {
-			if _, has := obj["installed_version"]; !has {
-				obj["installed_version"] = enterpriseVersion
-				changed = true
-			}
-		}
-	}
-	if apiBase != apiReplacement || uploadsBase != uploadsReplacement {
-		if rewriteJSONURLs(v, apiBase, apiReplacement, uploadsBase, uploadsReplacement) {
-			changed = true
-		}
-	}
-	if !changed {
-		return body, false
-	}
-	out, err := json.Marshal(v)
-	if err != nil {
-		return body, false
-	}
-	return out, true
-}
-
-func rewriteJSONURLs(v any, apiBase, apiReplacement, uploadsBase, uploadsReplacement string) bool {
-	changed := false
-	switch x := v.(type) {
-	case map[string]any:
-		for k, val := range x {
-			if s, ok := val.(string); ok && (k == "url" || strings.HasSuffix(k, "_url")) {
-				if next, ok := rewriteAPIURL(s, apiBase, apiReplacement, uploadsBase, uploadsReplacement); ok {
-					x[k] = next
-					changed = true
-				}
-				continue
-			}
-			if rewriteJSONURLs(val, apiBase, apiReplacement, uploadsBase, uploadsReplacement) {
-				changed = true
-			}
-		}
-	case []any:
-		for _, elem := range x {
-			if rewriteJSONURLs(elem, apiBase, apiReplacement, uploadsBase, uploadsReplacement) {
-				changed = true
-			}
-		}
-	}
-	return changed
-}
-
-func rewriteAPIURL(s, apiBase, apiReplacement, uploadsBase, uploadsReplacement string) (string, bool) {
-	switch {
-	case s == apiBase || strings.HasPrefix(s, apiBase+"/"):
-		return apiReplacement + strings.TrimPrefix(s, apiBase), true
-	case s == uploadsBase || strings.HasPrefix(s, uploadsBase+"/"):
-		return uploadsReplacement + strings.TrimPrefix(s, uploadsBase), true
-	default:
-		return s, false
-	}
 }
 
 func writeProxyError(w http.ResponseWriter, kind targetKind, code int, msg string) {

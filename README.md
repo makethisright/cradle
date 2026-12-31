@@ -62,7 +62,8 @@ The pipeline from settings to running box uses one package per stage. `conf`, `u
 | `internal/driver`, `internal/runtime/cloudhypervisor` | Runtime interface, and Cloud Hypervisor behind it. |
 | `internal/box`, `internal/lease` | Image unpacking, ZFS zvols, reseeding, volumes, and choosing address leases. |
 | `internal/dns`, `internal/mapping`, `internal/egress` | Per-tenant `cradle dns` resolver (`cradle-dns@`) and its helpers (`cradle-map@`, `cradle-egress@`). |
-| `internal/proxy`, `internal/localca` | HTTPS reverse proxy and local CA, in `cradle-proxy`. |
+| `internal/proxy`, `internal/localca` | HTTPS reverse proxy and local CA, in `cradle-proxy`. `cradle-github` also uses the CA. |
+| `internal/gatewaydns` | HTTP transport of `cradle-inject` and `cradle-github`, which resolves names with the router's resolver. |
 | `internal/proxy/link`, `internal/proxy/tunnel`, `internal/proxy/auth` | What a proxy asks the daemon for, the connection between two hosts, and who sent a request and what they may open. |
 | `internal/proxy/plugin`, `internal/proxy/grants` | Plugin: endpoints, exposed ports, and the SQLite store of grants and tokens. |
 | `internal/pages` | HTML pages of the proxy and the daemon. |
