@@ -758,3 +758,46 @@ func TestCleanupKeepsMountedDisk(t *testing.T) {
 		t.Errorf("expected %s to remain after cleanup error: %v", sentinel, err)
 	}
 }
+
+func TestImportFillFrom(t *testing.T) {
+	name := conf.FullName("a", conf.DefaultTenant)
+	from := conf.FullName("b", conf.DefaultTenant)
+	for _, tc := range []struct {
+		name     string
+		fillFrom string
+		hasPrev  bool
+		wantFill string
+	}{
+		{"prev present", box.Prev, true, box.Prev},
+		{"prev missing", box.Prev, false, ""},
+		{"invalid fill_from", "other", true, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st, dev, _, _ := testStore(t)
+			stage := name + ".import-test"
+			writeTest(t, filepath.Join(dev, "tank/boxes", stage, "root"), "disk")
+			if tc.hasPrev {
+				writeTest(t, filepath.Join(dev, "tank/boxes", stage, "prev"), "old")
+			}
+			seeded(t, st.Dir, stage, fmt.Sprintf(`{"name":%q,"image":"img:1","unfinished":true,"fill_from":%q}`, from, tc.fillFrom))
+			imp := &Import{run: &Runner{State: st.Dir, Dataset: "tank"}, st: st, name: name, stage: stage, created: true}
+			if err := imp.Finish("snap", Identity{From: from}); err != nil {
+				t.Fatal(err)
+			}
+			rec, err := st.GetRecord(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rec.Unfinished || rec.FillFrom != tc.wantFill {
+				t.Errorf("GetRecord: Unfinished=%v FillFrom=%q, want false, %q", rec.Unfinished, rec.FillFrom, tc.wantFill)
+			}
+			fileRec, err := box.LoadRecord(st.ImagePath(name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if fileRec.Unfinished || fileRec.FillFrom != tc.wantFill {
+				t.Errorf("image.json: Unfinished=%v FillFrom=%q, want false, %q", fileRec.Unfinished, fileRec.FillFrom, tc.wantFill)
+			}
+		})
+	}
+}

@@ -151,7 +151,10 @@ func (i *Import) Finish(snap string, id Identity) error {
 	if err != nil {
 		return err
 	}
-	b.Unfinished, b.FillFrom = false, ""
+	b.Unfinished = false
+	if b.FillFrom != box.Prev || !st.Exists(stage, box.Prev) {
+		b.FillFrom = ""
+	}
 	if id.NewMachineID {
 		b.MachineID = box.NewMachineID()
 	}
