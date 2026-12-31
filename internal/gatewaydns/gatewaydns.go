@@ -1,4 +1,6 @@
-package main
+// Package gatewaydns makes HTTP clients ask the default gateway for names, which
+// is the router's resolver in a service's netns.
+package gatewaydns
 
 import (
 	"context"
@@ -19,9 +21,9 @@ const (
 	rtfGateway   = 0x2
 )
 
-// parseDNS validates -dns and normalizes a bare IP to host:53.
+// ParseServer validates -dns and normalizes a bare IP to host:53.
 // An empty string means "use the default route's gateway on port 53".
-func parseDNS(raw string) (string, error) {
+func ParseServer(raw string) (string, error) {
 	if raw == "" {
 		return "", nil
 	}
@@ -35,10 +37,10 @@ func parseDNS(raw string) (string, error) {
 	return raw, nil
 }
 
-// transport returns an http.Transport that sends its DNS queries to
+// Transport returns an http.Transport that sends its DNS queries to
 // dnsServer or, when that is empty, to the IPv4 default gateway on port 53,
 // whatever nameserver /etc/resolv.conf has. /etc/hosts still applies.
-func transport(dnsServer string) *http.Transport {
+func Transport(dnsServer string) *http.Transport {
 	resolver := &net.Resolver{
 		PreferGo: true,
 		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {

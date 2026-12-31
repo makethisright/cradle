@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/makethisright/cradle/internal/applog"
+	"github.com/makethisright/cradle/internal/gatewaydns"
 	"github.com/makethisright/cradle/internal/localca"
 )
 
@@ -66,11 +67,11 @@ func run(args []string) error {
 	if primaryHost == "" {
 		return errors.New("-host is required")
 	}
-	dnsAddr, err := parseDNS(*dnsServer)
+	dnsAddr, err := gatewaydns.ParseServer(*dnsServer)
 	if err != nil {
 		return err
 	}
-	tr := gatewayTransport(dnsAddr)
+	tr := gatewaydns.Transport(dnsAddr)
 	normalizedScopes := normalizeScopes(*scopes)
 
 	var ca *localca.CA
