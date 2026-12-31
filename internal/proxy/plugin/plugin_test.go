@@ -406,6 +406,11 @@ func TestExposeMerge(t *testing.T) {
 }
 
 func TestExposeImagePorts(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "zfs"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	d := newDaemon(t, "local=https://x.test")
 	img := filepath.Join(d.objects.Run.State, "disks", "a", "image.json")
 	if err := os.MkdirAll(filepath.Dir(img), 0o700); err != nil {

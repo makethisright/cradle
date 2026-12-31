@@ -33,6 +33,7 @@
 //	POST   /v1/boxes/{name}/exec     Exec, then 101 and raw terminal bytes both ways
 //	POST   /v1/boxes/{name}/console  101, then the console log's tail and new output; input goes to the console
 //	POST   /v1/boxes/{name}/reseed   Reseed; restarts the box if it runs
+//	POST   /v1/boxes/{name}/prepare  → NDJSON stream of Prepare updates while readying disks, for `cradle run` (root only)
 //	GET    /v1/boxes/{name}/export[?credentials=yes]  → the box as an export file (package archive)
 //	POST   /v1/boxes/import[?name=<n>][&machine_id=new][&host_keys=new]  an export file → Imported
 //	PUT    /v1/state/{kind}/{name}   State, from a workload's supervisor (root only)
@@ -54,10 +55,13 @@
 //	DELETE /v1/secrets/{name}           fails if a service uses it
 //
 // Errors come back as a non-2xx status with an Error body, except inside
-// the exec and console streams.
+// the exec, console and prepare streams.
 package api
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 const DefaultSocket = "/run/cradle/cradle.sock"
 
@@ -131,6 +135,16 @@ type State struct {
 	Op    string    `json:"op,omitempty"`
 	Error string    `json:"error,omitempty"`
 	Since time.Time `json:"since,omitzero"` // when Phase or Op last changed
+}
+
+// Prepare is one event in the stream returned by POST /v1/boxes/{name}/prepare.
+// Each event sets one field. The final event sets Record or Error; if the stream
+// ends without either, the daemon stopped and the caller can retry.
+type Prepare struct {
+	Op     string          `json:"op,omitempty"`     // step starting (see State)
+	Log    string          `json:"log,omitempty"`    // line for the box's journal
+	Record json.RawMessage `json:"record,omitempty"` // final box.Record
+	Error  string          `json:"error,omitempty"`
 }
 
 const (

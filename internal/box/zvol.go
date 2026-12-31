@@ -67,12 +67,12 @@ func formatExt4(ctx context.Context, vol string, size int64, mkfsArgs ...string)
 	return nil
 }
 
-// discard destroys vol, a zvol that was just written. udev opens it for a
-// moment to probe it, and it is busy meanwhile.
+// discard destroys vol, a zvol that was just written, and its snapshots. udev
+// opens it for a moment to probe it, and it is busy meanwhile.
 func discard(vol string) error {
 	var err error
 	for range 50 {
-		err = sh.Run("zfs", "destroy", vol)
+		err = sh.Run("zfs", "destroy", "-r", vol)
 		if err == nil || !strings.Contains(err.Error(), "busy") {
 			return err
 		}
@@ -135,6 +135,9 @@ func exists(ds string) (bool, error) {
 	}
 	return false, err
 }
+
+// HasDisk reports whether name has the zvol disk, failing when zfs can't say.
+func (s Store) HasDisk(name, disk string) (bool, error) { return exists(s.volume(name, disk)) }
 
 // Exists reports whether name has the zvol disk.
 func (s Store) Exists(name, disk string) bool {

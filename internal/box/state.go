@@ -5,8 +5,8 @@ package box
 
 import "path/filepath"
 
-// Record is what seeding learned from the image, saved next to the disk
-// so later starts don't need the registry.
+// Record is what seeding learned from the image, saved with the disk (see
+// Store) so later starts don't need the registry.
 type Record struct {
 	Name  string `json:"name"`
 	Image string `json:"image"`
@@ -31,6 +31,9 @@ type Record struct {
 	// on its root moves to the data disk instead of being lost; the next
 	// FillVolumes clears it.
 	FillFrom string `json:"fill_from,omitempty"`
+	// Unfinished says that a reseed made this disk, but hasn't removed the
+	// request for it yet (see Reseed).
+	Unfinished bool `json:"unfinished,omitempty"`
 }
 
 // Defaults are what an image says to run and how, the same for every
@@ -74,17 +77,22 @@ type Defaults struct {
 //	<dataset>/<name>               mounted at <dir>/disks/<name> (Files)
 //	<dataset>/<name>/root          root disk, at /dev/zvol/<dataset>/<name>/root,
 //	                               usually a clone of an image (see Images)
-//	<dataset>/<name>/new           the disk a reseed is making (see Reseed)
+//	<dataset>/<name>/new           the disk a seed or reseed is making
 //	<dataset>/<name>/prev          the root disk before the last reseed
 //	<dataset>/<name>/data          a box's data disk: its volumes, which
 //	                               outlive reseeds (see FillVolumes)
-//	<dir>/disks/<name>/image.json  what seeding learned from the image (Record)
-//	<dir>/disks/<name>/prev.json   the same for the prev disk
-//	<dir>/disks/<name>/next.json   the same for the new disk, while it is swapped in
+//	<dir>/disks/<name>/machine-id  Record.MachineID
+//	<dir>/disks/<name>/defaults-<sha256>.json
+//	                               Record.Defaults of a root disk; never changed
+//	<dir>/disks/<name>/image.json  the whole Record, for exports, and for disks
+//	                               without cradle:record
 //	<dir>/disks/<name>/reseed      a reseed `cradle reseed` asked for
 //	<dir>/run/<name>/              runtime files while running (initrd, sockets)
 //	<dir>/logs/<name>.console.log  console, across runs
 //	<dir>/tmp/                     scratch: unpacked images, disks mounted on the host
+//
+// Each root disk has the rest of its Record in its ZFS property cradle:record
+// (diskState), so a rename moves both at once.
 type Store struct {
 	Dir     string
 	Dataset string
@@ -114,9 +122,6 @@ func (s Store) tmp() string                 { return filepath.Join(s.Dir, "tmp")
 func (s Store) DiskPath(name string) string { return device(s.volume(name, Root)) }
 func (s Store) DataPath(name string) string { return device(s.volume(name, Data)) }
 func (s Store) RunDir(name string) string   { return filepath.Join(s.Dir, "run", name) }
-func (s Store) NextRecord(name string) string {
-	return filepath.Join(s.Files(name), "next.json")
-}
 func (s Store) ConsoleLog(name string) string {
 	return filepath.Join(s.Dir, "logs", name+".console.log")
 }

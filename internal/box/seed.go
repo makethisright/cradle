@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"log"
 	"maps"
 	"os"
 	"os/exec"
@@ -101,18 +100,27 @@ func parseDefaults(cfg *v1.ConfigFile) (Defaults, error) {
 
 // Seed gives a box its disk from an OCI image. The image is resolved to
 // its ID and unpacked once per ID (see Images); the box's disk is a clone
-// of that, grown to sizeBytes, and the box takes the image's defaults.
+// of that, grown to sizeBytes, and the box takes the image's defaults. The
+// disk is made as new, with its cradle:record, and then renamed to root.
 // A clone can't shrink, so sizeBytes under the image's disk is an error.
 func (s Store) Seed(ctx context.Context, b *Record, sizeBytes int64) error {
 	s.op(api.OpSeeding)
-	return s.seed(ctx, b, s.volume(b.Name, Root), sizeBytes)
+	if err := s.Destroy(b.Name, next); err != nil {
+		return err
+	}
+	nextVol, root := s.volume(b.Name, next), s.volume(b.Name, Root)
+	if err := s.seed(ctx, b, nextVol, sizeBytes); err != nil {
+		s.Destroy(b.Name, next)
+		return err
+	}
+	return rename(nextVol, root)
 }
 
 // seed makes vol, a new disk for b, as Seed describes.
 func (s Store) seed(ctx context.Context, b *Record, vol string, sizeBytes int64) (err error) {
 	ref := cmp.Or(b.Pinned, b.Image)
 	defer func() { err = withoutBody(ref, err) }()
-	log.Printf("resolving %s", ref)
+	Logf(ctx, "resolving %s", ref)
 	img, err := pull(ref, crane.WithContext(ctx))
 	if err != nil {
 		return fmt.Errorf("pull %s: %w", ref, err)
@@ -127,23 +135,27 @@ func (s Store) seed(ctx context.Context, b *Record, vol string, sizeBytes int64)
 		return err
 	}
 	defer unlock()
-	rec, imageSize, err := s.Images.get(ctx, img, id)
+	d, imageSize, err := s.Images.get(ctx, img, id)
 	if err != nil {
 		return err
 	}
-	b.Defaults = rec.Defaults
+	b.Defaults = d
 	if sizeBytes < imageSize {
 		return fmt.Errorf("DiskSize= is smaller than the image needs (%s)", mib(imageSize))
 	}
+	prop, err := s.writeFiles(b)
+	if err != nil {
+		return err
+	}
 	snap := s.Images.snapshot(id)
-	log.Printf("cloning %s to %s", snap, vol)
-	if err := makeVolume(vol, "clone", "-o", "volmode=dev", snap, vol); err != nil {
+	Logf(ctx, "cloning %s to %s", snap, vol)
+	if err := makeVolume(vol, "clone", "-o", "volmode=dev", "-o", propRecord+"="+prop, snap, vol); err != nil {
 		return err
 	}
 	if _, err := grow(vol, sizeBytes, func(string) {}); err != nil {
 		return err
 	}
-	return s.Images.used(id, rec)
+	return s.Images.used(id)
 }
 
 // unpack writes img's filesystem to vol, a new zvol of the size the tree
@@ -163,7 +175,7 @@ func unpack(ctx context.Context, img v1.Image, tmp, vol string) (Defaults, int64
 			n, _ := l.Size()
 			compressed += n
 		}
-		log.Printf("downloading and unpacking %d layers (%s compressed)", len(layers), mib(compressed))
+		Logf(ctx, "downloading and unpacking %d layers (%s compressed)", len(layers), mib(compressed))
 	}
 
 	scratch, err := os.MkdirTemp(tmp, filepath.Base(vol)+".seed-")
@@ -177,7 +189,7 @@ func unpack(ctx context.Context, img v1.Image, tmp, vol string) (Defaults, int64
 	checked := &checkedImage{Image: img, want: cfg.RootFS.DiffIDs}
 	layers := mutate.Extract(checked)
 	defer layers.Close()
-	pr := &progressReader{r: layers, last: time.Now()}
+	pr := &progressReader{ctx: ctx, r: layers, last: time.Now()}
 	untar := exec.CommandContext(ctx, "tar", "-x", "-p", "--numeric-owner", "--xattrs", "--xattrs-include=*", "-C", scratch)
 	untar.Stdin = pr
 	if out, err := untar.CombinedOutput(); err != nil {
@@ -186,7 +198,7 @@ func unpack(ctx context.Context, img v1.Image, tmp, vol string) (Defaults, int64
 	if err := checked.done(); err != nil {
 		return d, 0, fmt.Errorf("unpack image: %w", err)
 	}
-	log.Printf("unpacked %s", mib(pr.n))
+	Logf(ctx, "unpacked %s", mib(pr.n))
 
 	if err := prepare(scratch, &d); err != nil {
 		return d, 0, err
@@ -195,7 +207,7 @@ func unpack(ctx context.Context, img v1.Image, tmp, vol string) (Defaults, int64
 	if err != nil {
 		return d, 0, err
 	}
-	log.Printf("writing a %s ext4 disk to %s", mib(size), vol)
+	Logf(ctx, "writing a %s ext4 disk to %s", mib(size), vol)
 	return d, size, formatExt4(ctx, vol, size, "-q", "-F", "-L", "cradle-root", "-d", scratch)
 }
 
@@ -264,6 +276,7 @@ func ModeFor(init []string) string {
 }
 
 type progressReader struct {
+	ctx  context.Context
 	r    io.Reader
 	n    int64
 	last time.Time
@@ -273,7 +286,7 @@ func (p *progressReader) Read(b []byte) (int, error) {
 	n, err := p.r.Read(b)
 	p.n += int64(n)
 	if time.Since(p.last) >= 5*time.Second {
-		log.Printf("unpacked %s", mib(p.n))
+		Logf(p.ctx, "unpacked %s", mib(p.n))
 		p.last = time.Now()
 	}
 	return n, err

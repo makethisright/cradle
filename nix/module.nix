@@ -520,6 +520,10 @@ in
               cfg.pages
             ]
           );
+          # Let the daemon stop its own disk work: filesystem checks and resizes
+          # must run to completion.
+          KillMode = "mixed";
+          TimeoutStopSec = "5min";
           RuntimeDirectory = "cradle";
           # The sockets inside are 0660, root's and the groups' above.
           RuntimeDirectoryMode = "0755";

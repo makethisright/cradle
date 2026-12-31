@@ -95,6 +95,47 @@ func (c *Client) Stream(method, path string, body io.Reader) (io.ReadCloser, err
 	return resp.Body, nil
 }
 
+// Prepare asks the daemon to prepare box name's disks and returns the resulting
+// box.Record. It calls event for each progress update before the final response.
+// Cancelling ctx cancels the work on the daemon.
+func (c *Client) Prepare(ctx context.Context, name string, event func(api.Prepare)) (json.RawMessage, error) {
+	req, err := c.newRequest("POST", "/v1/boxes/"+url.PathEscape(name)+"/prepare", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.http.Do(req.WithContext(ctx))
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		return nil, apiError(resp)
+	}
+	for dec := json.NewDecoder(resp.Body); ; {
+		var p api.Prepare
+		if err := dec.Decode(&p); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrCutOff, err)
+		}
+		switch {
+		case p.Error != "":
+			return nil, errors.New(p.Error)
+		case p.Record != nil:
+			return p.Record, nil
+		}
+		event(p)
+	}
+}
+
+// ErrCutOff reports a stream that ended before its final event, as when the daemon stops.
+var ErrCutOff = errors.New("the daemon's response was cut off")
+
+// Unreachable reports whether err means the daemon could not be reached or
+// disconnected mid-response, rather than returning an error itself.
+func Unreachable(err error) bool {
+	_, ok := errors.AsType[*url.Error](err)
+	return ok || errors.Is(err, ErrCutOff)
+}
+
 // Exec runs args in the box with the local terminal attached.
 func (c *Client) Exec(name string, args []string, root bool) error {
 	req := api.Exec{Args: args, Root: root}

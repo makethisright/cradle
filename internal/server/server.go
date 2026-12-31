@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -22,6 +23,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/makethisright/cradle/internal/api"
+	"github.com/makethisright/cradle/internal/box"
 	"github.com/makethisright/cradle/internal/conf"
 	"github.com/makethisright/cradle/internal/core"
 	"github.com/makethisright/cradle/internal/core/boxes"
@@ -65,6 +67,7 @@ func (s *Server) Handlers() (api, pages http.Handler) {
 	mux.HandleFunc("POST /v1/boxes/{name}/exec", s.exec)
 	mux.HandleFunc("POST /v1/boxes/{name}/console", s.console)
 	mux.HandleFunc("POST /v1/boxes/{name}/reseed", httpapi.JSON(s.reseed))
+	mux.HandleFunc("POST /v1/boxes/{name}/prepare", s.prepare)
 	mux.HandleFunc("PUT /v1/state/{kind}/{name}", httpapi.JSON(s.report))
 	mux.HandleFunc("POST /v1/images/prune", httpapi.JSON(s.prune))
 	return logRequests(mux), pageMux
@@ -105,8 +108,8 @@ func (s *Server) list(r *http.Request) (any, error) {
 
 // report takes a supervisor's word for what its workload is doing.
 func (s *Server) report(r *http.Request) (any, error) {
-	if uid, ok := r.Context().Value(peerUID{}).(uint32); !ok || uid != 0 {
-		return nil, httpapi.Error{Code: http.StatusForbidden, Err: errors.New("only root's supervisors report states")}
+	if err := fromRoot(r); err != nil {
+		return nil, err
 	}
 	st, err := httpapi.Decode[api.State](r.Body)
 	if err != nil {
@@ -118,6 +121,55 @@ func (s *Server) report(r *http.Request) (any, error) {
 	}
 	s.Boxes.Report(name, st)
 	return nil, nil
+}
+
+// prepare readies a box's disks for its supervisor, streaming api.Prepare events
+// until the final Record or Error. Disconnecting cancels the work.
+func (s *Server) prepare(w http.ResponseWriter, r *http.Request) {
+	if err := fromRoot(r); err != nil {
+		httpapi.Reply(w, nil, err)
+		return
+	}
+	st, err := s.Objects.Load()
+	if err != nil {
+		httpapi.Reply(w, nil, err)
+		return
+	}
+	b, err := st.Box(r.PathValue("name"))
+	if err != nil {
+		httpapi.Reply(w, nil, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	var mu sync.Mutex
+	send := func(p api.Prepare) {
+		mu.Lock()
+		defer mu.Unlock()
+		json.NewEncoder(w).Encode(p)
+		http.NewResponseController(w).Flush()
+	}
+	ctx := box.WithLog(r.Context(), func(line string) { send(api.Prepare{Log: line}) })
+	rec, err := s.Run.PrepareBox(ctx, b, func(op string) { send(api.Prepare{Op: op}) })
+	if errors.Is(err, run.ErrClosing) {
+		panic(http.ErrAbortHandler) // end the stream without a final event
+	}
+	var data []byte
+	if err == nil {
+		data, err = json.Marshal(rec)
+	}
+	if err != nil {
+		send(api.Prepare{Error: err.Error()})
+		return
+	}
+	send(api.Prepare{Record: data})
+}
+
+// fromRoot fails unless the peer process is running as root.
+func fromRoot(r *http.Request) error {
+	if uid, ok := r.Context().Value(peerUID{}).(uint32); !ok || uid != 0 {
+		return httpapi.Error{Code: http.StatusForbidden, Err: errors.New("only root's supervisors can do this")}
+	}
+	return nil
 }
 
 type peerUID struct{}

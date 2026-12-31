@@ -61,8 +61,28 @@ func daemonCore() fx.Option {
 			func(b *boxes.Boxes) core.Boxes { return b },
 			func(o core.Objects) core.Firewall { return &firewall.Firewall{Objects: o} },
 		),
-		fx.Invoke(serveAPI, followBoxes, runPlugins),
+		fx.Invoke(serveAPI, followBoxes, runPlugins, func(o *objects.Objects, rn *run.Runner) {
+			o.Observe(pullImages(rn.PullImage))
+		}),
 	)
+}
+
+// pullImages pulls each newly added box's image in the background. If a pull
+// fails, the box's first start retries it and reports the error.
+func pullImages(pull func(*conf.Box) error) core.Observer {
+	return core.Observer{Changed: func(ev *core.Event) error {
+		for name, b := range ev.After.Config.Boxes {
+			if ev.Before.Config.Boxes[name] != nil {
+				continue
+			}
+			go func() {
+				if err := pull(b); err != nil {
+					slog.Warn("background image pull failed", "box", name, "error", err)
+				}
+			}()
+		}
+		return nil
+	}}
 }
 
 // daemonPlugins are the features that the daemon also runs without.
@@ -109,6 +129,7 @@ func daemon(o daemonOptions) error {
 	slog.Info("cradle daemon starting", "version", version.String(), "state_dir", stateDir, "socket", o.Socket)
 
 	var objs *objects.Objects
+	var rn *run.Runner
 	var done synced
 	app := fx.New(
 		fx.WithLogger(func() fxevent.Logger {
@@ -117,7 +138,7 @@ func daemon(o daemonOptions) error {
 			l.UseErrorLevel(slog.LevelDebug) // Err, Start and Stop return them
 			return l
 		}),
-		fx.Supply(o), daemonCore(), fx.Options(daemonPlugins()...), fx.Populate(&objs, &done),
+		fx.Supply(o), daemonCore(), fx.Options(daemonPlugins()...), fx.Populate(&objs, &rn, &done),
 	)
 	if err := app.Err(); err != nil {
 		return dig.RootCause(err)
@@ -138,9 +159,11 @@ func daemon(o daemonOptions) error {
 	}
 	close(done)
 
-	// Boxes are their units' business; they outlive the daemon.
+	// Boxes are their units' business; they outlive the daemon. A box waiting
+	// for its disks to be prepared will retry with the next daemon.
 	sig := <-stopped
 	slog.Info("exiting", "signal", sig.Signal)
+	rn.Close()
 	ctx, cancel = context.WithTimeout(context.Background(), app.StopTimeout())
 	defer cancel()
 	if err := app.Stop(ctx); err != nil {
@@ -174,7 +197,10 @@ func newRunner(o daemonOptions) (*run.Runner, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &run.Runner{Dir: run.Dir, State: stateDir, Dataset: o.Dataset, Runtime: rt}, nil
+	return &run.Runner{
+		Dir: run.Dir, State: stateDir, Dataset: o.Dataset, Runtime: rt,
+		Unpacks: make(chan struct{}, 2),
+	}, nil
 }
 
 func newObjects(st *state.Store, rn *run.Runner) (*objects.Objects, error) {
