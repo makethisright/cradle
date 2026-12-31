@@ -71,23 +71,23 @@ func testPanel(t *testing.T, who admins) (*objects.Objects, *boxes.Boxes, http.H
 	bx := &boxes.Boxes{Objects: objs, Run: rn}
 	bx.Describe(func(boxes []api.Box) error {
 		for i := range boxes {
-			if boxes[i].Name == "web" {
+			if boxes[i].Name == "web.default" {
 				boxes[i].Unresponsive = true
 				boxes[i].Metrics = &api.Metrics{
 					Load: [3]float64{0.5, 0.25, 0.1}, MemTotal: 2 << 30, MemAvailable: 1 << 30,
 					Disks: map[string]api.Disk{"root": {Size: 50 << 30, Free: 25 << 30}},
 				}
 				boxes[i].Route = &api.Route{
-					URLs:      map[string]string{"app.web.x.test": "https://app.web.x.test/"},
-					Endpoints: map[string]string{"app.web.x.test": "local"},
-					PortNames: map[string]string{"app.web.x.test": "app"},
+					URLs:      map[string]string{"app.web.default.x.test": "https://app.web.default.x.test/"},
+					Endpoints: map[string]string{"app.web.default.x.test": "local"},
+					PortNames: map[string]string{"app.web.default.x.test": "app"},
 				}
 			}
 		}
 		return nil
 	})
 	secrets := secret.New(secret.Store{Dir: filepath.Join(dir, "secrets")}, objs, objs, echo, wireguard.Type)
-	image, bin := filepath.Join(dir, "disks", "web", "image.json"), t.TempDir()
+	image, bin := filepath.Join(dir, "disks", "web.default", "image.json"), t.TempDir()
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	if err := errors.Join(os.WriteFile(filepath.Join(bin, "zfs"), []byte("#!/bin/sh\n"), 0o755), os.MkdirAll(filepath.Dir(image), 0o700), os.WriteFile(image, []byte(`{"credentials": ["key", "other"], "credential_about": {"key": "<i>a key</i>"}}`), 0o600)); err != nil {
 		t.Fatal(err)
@@ -104,19 +104,19 @@ func testPanel(t *testing.T, who admins) (*objects.Objects, *boxes.Boxes, http.H
 	if _, err := objs.Apply(core.Change{
 		AddTenants: []string{"acme"},
 		Put: []conf.Object{
-			object(conf.KindNetwork, "dev", "Route=default service:vpn", "Route=api.cyac.internal service:api", "Route=b.com service:api"),
+			object(conf.KindNetwork, "dev.default", "Route=default service:vpn", "Route=api.cyac.internal service:api", "Route=b.com service:api"),
 			object(conf.KindNetwork, "dev.acme"),
-			object(conf.KindBox, "web", "Image=i", "Network=dev", "Env=KEY=hunter2"),
+			object(conf.KindBox, "web.default", "Image=i", "Network=dev", "Env=KEY=hunter2"),
 			object(conf.KindBox, "other.acme", "Image=i", "Network=dev"),
-			object(conf.KindService, "api", "Type=echo"),
-			object(conf.KindService, "vpn", "Unit=wg.service", "Exit=wg0", "Route=default service:direct"),
-			object(conf.KindService, "idle", "Unit=wg2.service"),
+			object(conf.KindService, "api.default", "Type=echo"),
+			object(conf.KindService, "vpn.default", "Unit=wg.service", "Exit=wg0", "Route=default service:direct"),
+			object(conf.KindService, "idle.default", "Unit=wg2.service"),
 		},
-		AddRules: []core.Rule{core.Expose("local", "web", "app", 80, true), core.Expose("gone", "web", "app", 80, false)},
+		AddRules: []core.Rule{core.Expose("local", "web.default", "app", 80, true), core.Expose("gone", "web.default", "app", 80, false)},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	bx.Report("web", api.State{Phase: api.Stopping, Op: api.OpCleanup, Error: "<b>boom</b>"})
+	bx.Report("web.default", api.State{Phase: api.Stopping, Op: api.OpCleanup, Error: "<b>boom</b>"})
 	mux := http.NewServeMux()
 	New(objs, &firewall.Firewall{Objects: objs}, objs, bx, who, secrets, creds, echo, wireguard.Type).Routes(nil, mux)
 	return objs, bx, mux
@@ -168,19 +168,19 @@ func TestGraph(t *testing.T) {
 		nodes[n.ID] = summary{n.Detail, n.Status, strings.Join(n.Problems, " ")}
 	}
 	if want := map[string]summary{
-		"endpoint:gone":      {},
-		"endpoint:local":     {},
-		"box:web":            {"", "stopping: cleaning up", "<b>boom</b> Box doesn't respond."},
-		"network:dev":        {"", "", ""},
-		"service:api":        {"echo", "running", "No route to up.com."},
-		"service:direct":     {"internet", "", ""},
-		"service:idle":       {"wg2.service", "running", ""},
-		"service:vpn":        {"exit wg0", "not running", "wg.service is not running (failed)."},
-		"missing:api:up.com": {"", "no route", ""},
+		"endpoint:gone":              {},
+		"endpoint:local":             {},
+		"box:web.default":            {"", "stopping: cleaning up", "<b>boom</b> Box doesn't respond."},
+		"network:dev.default":        {"", "", ""},
+		"service:api.default":        {"echo", "running", "No route to up.com."},
+		"service:direct.default":     {"internet", "", ""},
+		"service:idle.default":       {"wg2.service", "running", ""},
+		"service:vpn.default":        {"exit wg0", "not running", "wg.service is not running (failed)."},
+		"missing:api.default:up.com": {"", "no route", ""},
 	}; !reflect.DeepEqual(nodes, want) {
 		t.Errorf("nodes %+v", nodes)
 	}
-	if web := got.Nodes[slices.IndexFunc(got.Nodes, func(n *Node) bool { return n.ID == "box:web" })]; web.Metrics == nil || web.Metrics.MemTotal != 2<<30 {
+	if web := got.Nodes[slices.IndexFunc(got.Nodes, func(n *Node) bool { return n.ID == "box:web.default" })]; web.Metrics == nil || web.Metrics.MemTotal != 2<<30 {
 		t.Errorf("web metrics = %+v", web.Metrics)
 	}
 	var edges []string
@@ -189,13 +189,13 @@ func TestGraph(t *testing.T) {
 	}
 	slices.Sort(edges)
 	if want := []string{
-		`{"from":"box:web","to":"network:dev","kind":"member"}`,
-		`{"from":"endpoint:gone","to":"box:web","kind":"port","names":[{"name":"app","port":80}],"problems":["Port app isn't served, because the daemon has no endpoint gone."]}`,
-		`{"from":"endpoint:local","to":"box:web","kind":"port","names":[{"name":"app","port":80,"url":"https://app.web.x.test/","public":true}]}`,
-		`{"from":"network:dev","to":"service:api","kind":"route","names":[{"name":"api.cyac.internal"},{"name":"b.com"}]}`,
-		`{"from":"network:dev","to":"service:vpn","kind":"route","names":[{"name":"default"}]}`,
-		`{"from":"service:api","to":"missing:api:up.com","kind":"missing"}`,
-		`{"from":"service:vpn","to":"service:direct","kind":"route","names":[{"name":"default"}]}`,
+		`{"from":"box:web.default","to":"network:dev.default","kind":"member"}`,
+		`{"from":"endpoint:gone","to":"box:web.default","kind":"port","names":[{"name":"app","port":80}],"problems":["Port app isn't served, because the daemon has no endpoint gone."]}`,
+		`{"from":"endpoint:local","to":"box:web.default","kind":"port","names":[{"name":"app","port":80,"url":"https://app.web.default.x.test/","public":true}]}`,
+		`{"from":"network:dev.default","to":"service:api.default","kind":"route","names":[{"name":"api.cyac.internal"},{"name":"b.com"}]}`,
+		`{"from":"network:dev.default","to":"service:vpn.default","kind":"route","names":[{"name":"default"}]}`,
+		`{"from":"service:api.default","to":"missing:api.default:up.com","kind":"missing"}`,
+		`{"from":"service:vpn.default","to":"service:direct.default","kind":"route","names":[{"name":"default"}]}`,
 	}; !slices.Equal(edges, want) {
 		t.Errorf("edges %s", strings.Join(edges, "\n"))
 	}
@@ -213,7 +213,7 @@ func TestGraphWithoutStates(t *testing.T) {
 	if len(g.Problems) != 2 || len(g.Nodes) != 9 {
 		t.Errorf("%s", must(json.Marshal(g)))
 	}
-	if web := g.Nodes[slices.IndexFunc(g.Nodes, func(n *Node) bool { return n.ID == "box:web" })]; !slices.Contains(web.Actions, actionStop) {
+	if web := g.Nodes[slices.IndexFunc(g.Nodes, func(n *Node) bool { return n.ID == "box:web.default" })]; !slices.Contains(web.Actions, actionStop) {
 		t.Errorf("running box without list entry should still offer stop: %v", web.Actions)
 	}
 	for _, e := range g.Edges {

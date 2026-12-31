@@ -274,7 +274,7 @@ func TestCache(t *testing.T) {
 	if _, addrs := parse(t, ask(7)); len(addrs) != 1 || calls != 1 {
 		t.Fatalf("fresh: addrs %v, %d calls", addrs, calls)
 	}
-	entries := s.cacheOf("direct").entries
+	entries := s.cacheOf("direct.default").entries
 	for k, e := range entries {
 		e.fresh = time.Now().Add(-time.Second)
 		entries[k] = e

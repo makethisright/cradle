@@ -58,11 +58,11 @@ func newTestHelper(t *testing.T, mode string) (*Helper, *fakeSets, *bytes.Buffer
 	data, err := json.Marshal(dns.Zone{
 		Clients: []dns.Client{{
 			From:       netip.MustParsePrefix("10.44.1.0/24"),
-			Portal:     "web-egress",
-			Identities: map[netip.Addr]string{web: "box:web"},
+			Portal:     "web-egress.default",
+			Identities: map[netip.Addr]string{web: "box:web.default"},
 		}},
 		Portals: map[string]dns.Portal{
-			"web-egress": {Index: 0, Mode: mode, Exit: "direct", Allow: []string{"ok.example.com"}},
+			"web-egress.default": {Index: 0, Mode: mode, Exit: "direct.default", Allow: []string{"ok.example.com"}},
 		},
 	})
 	if err != nil {
@@ -89,7 +89,7 @@ func TestHandleDrainSyncAndMetrics(t *testing.T) {
 
 	// Audited lookup: public IP goes into p0_audited, private IP ignored.
 	if err := send(dns.Lookup{
-		Portal:     "web-egress",
+		Portal:     "web-egress.default",
 		From:       web,
 		Name:       "api.github.com",
 		Type:       "A",
@@ -105,7 +105,7 @@ func TestHandleDrainSyncAndMetrics(t *testing.T) {
 
 	// Explicitly allowed lookup goes into p0_allowed.
 	if err := send(dns.Lookup{
-		Portal:      "web-egress",
+		Portal:      "web-egress.default",
 		From:        web,
 		Name:        "ok.example.com",
 		Type:        "A",
@@ -122,7 +122,7 @@ func TestHandleDrainSyncAndMetrics(t *testing.T) {
 
 	// Denied lookup does not add to sets, still records observation, metrics, and event log.
 	if err := send(dns.Lookup{
-		Portal:      "web-egress",
+		Portal:      "web-egress.default",
 		From:        web,
 		Name:        "bad.example.com",
 		Type:        "A",
@@ -153,7 +153,7 @@ func TestHandleDrainSyncAndMetrics(t *testing.T) {
 
 	// Sync fills p0_allowed.
 	wantPairs := []core.PortalAllowedPair{{ClientIP: web, DestIP: netip.MustParseAddr("140.82.121.4")}}
-	if err := h.Sync("web-egress", wantPairs); err != nil {
+	if err := h.Sync("web-egress.default", wantPairs); err != nil {
 		t.Fatal(err)
 	}
 	if got := sets.synced[render.PortalAllowedSet(0)]; len(got) != 1 || got[0] != wantPairs[0] {
@@ -162,7 +162,7 @@ func TestHandleDrainSyncAndMetrics(t *testing.T) {
 
 	// Low-cardinality metrics snapshot.
 	snap := h.Metrics()
-	pm := snap.Portals["web-egress"]
+	pm := snap.Portals["web-egress.default"]
 	if pm.Lookups[conf.VerdictAudited] != 1 || pm.Lookups[conf.VerdictAllowed] != 1 || pm.Lookups[conf.VerdictDenied] != 1 {
 		t.Fatalf("metrics lookups = %+v", pm.Lookups)
 	}
@@ -179,14 +179,14 @@ func TestHandleDrainSyncAndMetrics(t *testing.T) {
 	if len(ipBatch.Observed) != 1 || ipBatch.Observed[0].Kind != "ip" || ipBatch.Observed[0].Port != 443 {
 		t.Fatalf("ip batch = %+v", ipBatch.Observed)
 	}
-	if h.Metrics().Portals["web-egress"].UnresolvedPackets["audited"] != 1 {
-		t.Errorf("unresolved metric = %+v", h.Metrics().Portals["web-egress"].UnresolvedPackets)
+	if h.Metrics().Portals["web-egress.default"].UnresolvedPackets["audited"] != 1 {
+		t.Errorf("unresolved metric = %+v", h.Metrics().Portals["web-egress.default"].UnresolvedPackets)
 	}
 
 	// Helper netlink failure surfaces error.
 	sets.fail = errors.New("netlink down")
 	if err := send(dns.Lookup{
-		Portal:    "web-egress",
+		Portal:    "web-egress.default",
 		From:      web,
 		Name:      "ok.example.com",
 		Type:      "A",
@@ -220,7 +220,7 @@ func TestDrainUntilAcknowledged(t *testing.T) {
 func TestOutdatedVerdict(t *testing.T) {
 	h, sets, _ := newTestHelper(t, conf.Enforce)
 	l := dns.Lookup{
-		Portal: "web-egress", From: testBox, Name: "revoked.example.com", Type: "A",
+		Portal: "web-egress.default", From: testBox, Name: "revoked.example.com", Type: "A",
 		Verdict: conf.VerdictAllowed, Addresses: []netip.Addr{netip.MustParseAddr("93.184.216.1")},
 	}
 	data, err := json.Marshal(l)
@@ -244,7 +244,7 @@ func TestSyncKeepsUndrained(t *testing.T) {
 	report(t, h, "ok.example.com", conf.VerdictAllowed, "93.184.216.1")
 	h.Drain("") // on its way to the daemon
 	report(t, h, "ok.example.com", conf.VerdictAllowed, "93.184.216.2")
-	if err := h.Sync("web-egress", nil); err != nil {
+	if err := h.Sync("web-egress.default", nil); err != nil {
 		t.Fatal(err)
 	}
 	var got []string
@@ -300,7 +300,7 @@ var testBox = netip.MustParseAddr("10.44.1.3")
 func report(t *testing.T, h *Helper, name, verdict, addr string) {
 	t.Helper()
 	data, err := json.Marshal(dns.Lookup{
-		Portal: "web-egress", From: testBox, Name: name, Type: "A",
+		Portal: "web-egress.default", From: testBox, Name: name, Type: "A",
 		Verdict: verdict, Addresses: []netip.Addr{netip.MustParseAddr(addr)},
 	})
 	if err != nil {

@@ -113,9 +113,9 @@ func TestBox(t *testing.T) {
 		"a.box":       "[Box]\nImage=img\nExec=/bin/app --x\nEnv=B=2\nMemory=2G\nNetwork=lab\n",
 	})
 	zfs := fakeZFS(t, true)
-	seeded(t, r.State, "a", `{"init":["/sbin/init"],"env":["A=1"],"run_as":"app","cwd":"/srv"}`)
+	seeded(t, r.State, "a.default", `{"init":["/sbin/init"],"env":["A=1"],"run_as":"app","cwd":"/srv"}`)
 
-	if err := r.Start(context.Background(), "box", "a"); err != nil {
+	if err := r.Start(context.Background(), "box", "a.default"); err != nil {
 		t.Fatal(err)
 	}
 	m := vm.started
@@ -139,17 +139,17 @@ func TestBox(t *testing.T) {
 		t.Errorf("cpus %d, mem %d", m.CPUs, m.MemMiB)
 	}
 	// The 1 GiB zvol grows to the default 50 GiB DiskSize.
-	if m.Disk != "/dev/zvol/tank/cradle/boxes/a/root" {
+	if m.Disk != "/dev/zvol/tank/cradle/boxes/a.default/root" {
 		t.Errorf("disk %s", m.Disk)
 	}
-	if calls, _ := os.ReadFile(zfs); !strings.Contains(string(calls), "set volsize=53687091200 tank/cradle/boxes/a/root\n") {
+	if calls, _ := os.ReadFile(zfs); !strings.Contains(string(calls), "set volsize=53687091200 tank/cradle/boxes/a.default/root\n") {
 		t.Errorf("zvol not grown: %s", calls)
 	}
 	if f.ran[0] != "ip tuntap add dev crb0-3 mode tap" {
 		t.Errorf("plan ran %q", f.ran)
 	}
 
-	if err := r.Stop("box", "a"); err != nil {
+	if err := r.Stop("box", "a.default"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(m.RunDir); !os.IsNotExist(err) {
@@ -167,7 +167,7 @@ func TestBoxStopWhilePreparing(t *testing.T) {
 	fakeZFS(t, false)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := r.Start(ctx, "box", "a"); err != nil || vm.started != nil {
+	if err := r.Start(ctx, "box", "a.default"); err != nil || vm.started != nil {
 		t.Errorf("got %v, started %v", err, vm.started)
 	}
 }
@@ -190,11 +190,11 @@ func TestBoxDataSize(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(filepath.Dir(zfs), "dumpe2fs"), []byte(dumpe2fs), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		seeded(t, r.State, "a", `{"name":"a","init":["/sbin/init"],"kept_volumes":["/home"]}`)
-		if err := r.Start(context.Background(), "box", "a"); err != nil {
+		seeded(t, r.State, "a.default", `{"name":"a.default","init":["/sbin/init"],"kept_volumes":["/home"]}`)
+		if err := r.Start(context.Background(), "box", "a.default"); err != nil {
 			t.Fatal(err)
 		}
-		if calls, _ := os.ReadFile(zfs); !strings.Contains(string(calls), "set volsize="+tc.want+" tank/cradle/boxes/a/data\n") {
+		if calls, _ := os.ReadFile(zfs); !strings.Contains(string(calls), "set volsize="+tc.want+" tank/cradle/boxes/a.default/data\n") {
 			t.Errorf("%q: data disk not grown to %s: %s", tc.keys, tc.want, calls)
 		}
 	}
@@ -208,12 +208,12 @@ func TestBoxNoImage(t *testing.T) {
 		"a.box":       "[Box]\nNetwork=lab\n",
 	})
 	fakeZFS(t, false)
-	if err := r.Start(context.Background(), "box", "a"); err == nil || !strings.Contains(err.Error(), "Image=") {
+	if err := r.Start(context.Background(), "box", "a.default"); err == nil || !strings.Contains(err.Error(), "Image=") {
 		t.Fatalf("got %v, want a missing Image= error", err)
 	}
-	seeded(t, r.State, "a", `{"init":["/sbin/init"]}`)
+	seeded(t, r.State, "a.default", `{"init":["/sbin/init"]}`)
 	fakeZFS(t, true)
-	if err := r.Start(context.Background(), "box", "a"); err != nil {
+	if err := r.Start(context.Background(), "box", "a.default"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -222,7 +222,7 @@ func TestBoxNoImage(t *testing.T) {
 // that has no name. Neither makes the box touch another's disks.
 func TestBoxCopiedDisk(t *testing.T) {
 	for _, meta := range []string{
-		`{"name":"b","init":["/sbin/init"],"kept_volumes":["/home"]}`,
+		`{"name":"b.default","init":["/sbin/init"],"kept_volumes":["/home"]}`,
 		`{"init":["/sbin/init"],"kept_volumes":["/home"]}`,
 	} {
 		r, _, _ := workloadRunner(t, map[string]string{
@@ -234,12 +234,12 @@ func TestBoxCopiedDisk(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(filepath.Dir(zfs), "dumpe2fs"), []byte(dumpe2fs), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		seeded(t, r.State, "a", meta)
-		if err := r.Start(context.Background(), "box", "a"); err != nil {
+		seeded(t, r.State, "a.default", meta)
+		if err := r.Start(context.Background(), "box", "a.default"); err != nil {
 			t.Fatal(err)
 		}
 		calls, _ := os.ReadFile(zfs)
-		if !strings.Contains(string(calls), " tank/cradle/boxes/a/data\n") || strings.Contains(string(calls), "boxes/b") || strings.Contains(string(calls), "boxes//") {
+		if !strings.Contains(string(calls), " tank/cradle/boxes/a.default/data\n") || strings.Contains(string(calls), "boxes/b.default") || strings.Contains(string(calls), "boxes//") {
 			t.Errorf("%s: %s", meta, calls)
 		}
 	}
@@ -253,7 +253,7 @@ func TestBoxKeepsUnknownDisk(t *testing.T) {
 		"a.box":       "[Box]\nImage=img\nNetwork=lab\n",
 	})
 	zfs := fakeZFS(t, true)
-	if err := r.Start(context.Background(), "box", "a"); err == nil || !strings.Contains(err.Error(), "exists but") {
+	if err := r.Start(context.Background(), "box", "a.default"); err == nil || !strings.Contains(err.Error(), "exists but") {
 		t.Fatalf("got %v, want a refusal", err)
 	}
 	if calls, _ := os.ReadFile(zfs); strings.Contains(string(calls), "destroy") || strings.Contains(string(calls), "create") {
@@ -648,13 +648,13 @@ func TestStartDies(t *testing.T) {
 func TestSeed(t *testing.T) {
 	st, dev, img, _ := testStore(t)
 	start := func() (*box.Record, error) {
-		return image(context.Background(), st, "a", conf.Workload{Image: img}, 1)
+		return image(context.Background(), st, "a.default", conf.Workload{Image: img}, 1)
 	}
 	t.Setenv("CUT", "before")
 	if _, err := start(); err == nil {
 		t.Fatal("the first start wasn't cut short")
 	}
-	id, err := st.MachineID("a")
+	id, err := st.MachineID("a.default")
 	if err != nil || id == "" {
 		t.Fatalf("machine ID %q, %v", id, err)
 	}
@@ -663,8 +663,8 @@ func TestSeed(t *testing.T) {
 		t.Fatalf("got %+v, %v, want machine ID %s", b, err, id)
 	}
 
-	root := filepath.Join(dev, "tank/boxes/a/root")
-	for _, left := range []string{filepath.Join(dev, "tank/boxes/a/data"), st.ImagePath("a")} {
+	root := filepath.Join(dev, "tank/boxes/a.default/root")
+	for _, left := range []string{filepath.Join(dev, "tank/boxes/a.default/data"), st.ImagePath("a.default")} {
 		os.Remove(root)
 		writeTest(t, left, "{}")
 		if _, err := start(); err == nil {
@@ -683,27 +683,27 @@ func TestMigrate(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st, dev, _, _ := testStore(t)
-			writeTest(t, filepath.Join(dev, "tank/boxes/a/root"), "disk")
+			writeTest(t, filepath.Join(dev, "tank/boxes/a.default/root"), "disk")
 			env := "KEY=" + strings.Repeat("x ", 10000)
-			seeded(t, st.Dir, "a", `{"name":"other","image":"img:1","image_id":"sha256:old","env":["`+env+`"]}`)
+			seeded(t, st.Dir, "a.default", `{"name":"other.default","image":"img:1","image_id":"sha256:old","env":["`+env+`"]}`)
 			if tc.next != "" {
-				writeTest(t, nextPath(st, "a"), tc.next)
-				writeTest(t, reseedPath(st, "a"), "destructive")
-				if err := (&Runner{State: st.Dir, Dataset: "tank"}).MarkReseed("a", api.Reseed{}); err == nil {
+				writeTest(t, nextPath(st, "a.default"), tc.next)
+				writeTest(t, reseedPath(st, "a.default"), "destructive")
+				if err := (&Runner{State: st.Dir, Dataset: "tank"}).MarkReseed("a.default", api.Reseed{}); err == nil {
 					t.Error("a reseed was accepted, though the last one hasn't finished")
 				}
 			}
-			got, err := image(context.Background(), st, "a", conf.Workload{Image: "img:1", Root: "keep"}, 1)
+			got, err := image(context.Background(), st, "a.default", conf.Workload{Image: "img:1", Root: "keep"}, 1)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got.Name != "a" || got.ImageID != tc.want || tc.next == "" && (got.MachineID != testMachineID || got.Env[0] != env) {
+			if got.Name != "a.default" || got.ImageID != tc.want || tc.next == "" && (got.MachineID != testMachineID || got.Env[0] != env) {
 				t.Errorf("got %+v", got)
 			}
-			if saved, err := st.GetRecord("a"); err != nil || !reflect.DeepEqual(saved, got) {
+			if saved, err := st.GetRecord("a.default"); err != nil || !reflect.DeepEqual(saved, got) {
 				t.Errorf("saved %+v, %v", saved, err)
 			}
-			for _, path := range []string{nextPath(st, "a"), reseedPath(st, "a")} {
+			for _, path := range []string{nextPath(st, "a.default"), reseedPath(st, "a.default")} {
 				if _, err := os.Stat(path); !os.IsNotExist(err) {
 					t.Errorf("%s is still there: %v", path, err)
 				}
@@ -716,22 +716,22 @@ func TestMigrate(t *testing.T) {
 // says.
 func TestImportRecord(t *testing.T) {
 	st, dev, _, _ := testStore(t)
-	const stage = "a.import-test"
+	const stage = "a.default.import-test"
 	writeTest(t, filepath.Join(dev, "tank/boxes", stage, "root"), "disk")
 	if err := st.SetRecord(&box.Record{Name: stage, Image: "evil", MachineID: "evil"}); err != nil {
 		t.Fatal(err)
 	}
-	seeded(t, st.Dir, stage, `{"name":"b","image":"img:1","init":["/sbin/init"]}`)
-	imp := &Import{run: &Runner{State: st.Dir, Dataset: "tank"}, st: st, name: "a", stage: stage, created: true}
-	if err := imp.Finish("snap", Identity{From: "b"}); err != nil {
+	seeded(t, st.Dir, stage, `{"name":"b.default","image":"img:1","init":["/sbin/init"]}`)
+	imp := &Import{run: &Runner{State: st.Dir, Dataset: "tank"}, st: st, name: "a.default", stage: stage, created: true}
+	if err := imp.Finish("snap", Identity{From: "b.default"}); err != nil {
 		t.Fatal(err)
 	}
-	want := &box.Record{Name: "a", Image: "img:1", MachineID: testMachineID, Defaults: box.Defaults{Init: []string{"/sbin/init"}}}
-	if got, err := st.GetRecord("a"); err != nil || !reflect.DeepEqual(got, want) {
+	want := &box.Record{Name: "a.default", Image: "img:1", MachineID: testMachineID, Defaults: box.Defaults{Init: []string{"/sbin/init"}}}
+	if got, err := st.GetRecord("a.default"); err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, %v, want %+v", got, err, want)
 	}
-	if copy, err := box.LoadRecord(st.ImagePath("a")); err != nil || copy.Name != "a" {
-		t.Errorf("image.json = %+v, %v, want Name=a", copy, err)
+	if copy, err := box.LoadRecord(st.ImagePath("a.default")); err != nil || copy.Name != "a.default" {
+		t.Errorf("image.json = %+v, %v, want Name=a.default", copy, err)
 	}
 	if ok, err := st.HasDataset(stage); err != nil || ok {
 		t.Errorf("staging dataset still exists: ok=%v, err=%v", ok, err)
@@ -743,7 +743,7 @@ func TestImportRecord(t *testing.T) {
 func TestCleanupKeepsMountedDisk(t *testing.T) {
 	dir := t.TempDir()
 	r := &Runner{Dir: dir, State: dir}
-	rootfs := filepath.Join(r.bare("a").RunDir, "rootfs")
+	rootfs := filepath.Join(r.bare("a.default").RunDir, "rootfs")
 	sentinel := filepath.Join(rootfs, "keep")
 	if err := os.MkdirAll(rootfs, 0o700); err != nil {
 		t.Fatal(err)
@@ -751,7 +751,7 @@ func TestCleanupKeepsMountedDisk(t *testing.T) {
 	if err := os.WriteFile(sentinel, []byte("ok"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Stop(conf.KindBox, "a"); err == nil {
+	if err := r.Stop(conf.KindBox, "a.default"); err == nil {
 		t.Fatal("expected Stop to return cleanup error")
 	}
 	if _, err := os.Stat(sentinel); err != nil {

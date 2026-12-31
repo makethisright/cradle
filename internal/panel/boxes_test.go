@@ -53,15 +53,15 @@ func TestAddBox(t *testing.T) {
 				t.Fatalf("%d %s", w.Code, w.Body)
 			}
 			if c.code != http.StatusOK {
-				if got := boxOf(objs, "new"); got != nil || started != nil {
+				if got := boxOf(objs, "new.default"); got != nil || started != nil {
 					t.Errorf("%q, %q", got, started)
 				}
 				return
 			}
-			if got := boxOf(objs, "new"); !slices.Equal(got, want) {
+			if got := boxOf(objs, "new.default"); !slices.Equal(got, want) {
 				t.Errorf("%q", got)
 			}
-			if !slices.Equal(started, []string{"start --no-block cradle-box@new.service"}) {
+			if !slices.Equal(started, []string{"start --no-block cradle-box@new.default.service"}) {
 				t.Errorf("%q", started)
 			}
 		})
@@ -69,14 +69,14 @@ func TestAddBox(t *testing.T) {
 
 	// Without an image, it gets the default one.
 	objs, _, h := testPanel(t, admins{"default"})
-	if w := post(h, "/boxes", `{"tenant":"default","name":"new","settings":{"Network":["dev"]}}`); w.Code != 200 || !slices.Equal(boxOf(objs, "new"), []string{"Network=dev", "Image=" + conf.DefaultImage}) {
-		t.Errorf("%d %s: %q", w.Code, w.Body, boxOf(objs, "new"))
+	if w := post(h, "/boxes", `{"tenant":"default","name":"new","settings":{"Network":["dev"]}}`); w.Code != 200 || !slices.Equal(boxOf(objs, "new.default"), []string{"Network=dev", "Image=" + conf.DefaultImage}) {
+		t.Errorf("%d %s: %q", w.Code, w.Body, boxOf(objs, "new.default"))
 	}
 
 	// It is saved even if it can't start.
 	objs, bx, h := testPanel(t, admins{"default"})
 	bx.Systemctl = func(...string) error { return errors.New("boom") }
-	if w := post(h, "/boxes", ok); w.Code != 500 || !slices.Equal(boxOf(objs, "new"), want) {
+	if w := post(h, "/boxes", ok); w.Code != 500 || !slices.Equal(boxOf(objs, "new.default"), want) {
 		t.Errorf("%d %s", w.Code, w.Body)
 	}
 }
@@ -88,24 +88,24 @@ func TestChangeBox(t *testing.T) {
 	defer slog.SetDefault(old)
 
 	objs, _, h := testPanel(t, admins{"default"})
-	must(objs.Apply(core.Change{Put: []conf.Object{{Kind: conf.KindBox, Name: "file", Settings: []conf.Setting{{Key: "Image", Value: "/i.tar"}, {Key: "Network", Value: "dev"}}}}}))
+	must(objs.Apply(core.Change{Put: []conf.Object{{Kind: conf.KindBox, Name: "file.default", Settings: []conf.Setting{{Key: "Image", Value: "/i.tar"}, {Key: "Network", Value: "dev"}}}}}))
 	var answers strings.Builder
 	for _, c := range []struct {
 		box, body string
 		code      int
 		want      []string // nil: as before
 	}{
-		{"web", `{"settings":{"CPU":["2"]}}`, 200, []string{"Image=i", "Network=dev", "Env=KEY=hunter2", "CPU=2"}},
-		{"web", `{"env":{"NEW":""}}`, 200, []string{"Image=i", "Network=dev", "Env=KEY=hunter2", "Env=NEW=", "CPU=2"}},
-		{"web", `{"settings":{"CPU":[]},"env":{"KEY":"hunter3"}}`, 200, []string{"Image=i", "Network=dev", "Env=KEY=hunter3", "Env=NEW="}},
-		{"web", `{"env":{"KEY":"hunter2\nx"}}`, 400, nil},
-		{"web", `{"settings":{"Image":["/etc/shadow"]}}`, 400, nil},
-		{"web", `{"settings":{"CPU":["0"]}}`, 400, nil},
-		{"web", `{"settings":{"Env":["A=b"]}}`, 400, nil},
-		{"web", `{"env":{"KEY":null,"NEW":null}}`, 200, []string{"Image=i", "Network=dev"}},
-		{"file", `{"settings":{"Image":["/i.tar"],"CPU":["2"]}}`, 200, []string{"Image=/i.tar", "Network=dev", "CPU=2"}},
-		{"file", `{"settings":{"Image":["/other.tar"]}}`, 400, nil},
-		{"nope", `{}`, 400, nil},
+		{"web.default", `{"settings":{"CPU":["2"]}}`, 200, []string{"Image=i", "Network=dev", "Env=KEY=hunter2", "CPU=2"}},
+		{"web.default", `{"env":{"NEW":""}}`, 200, []string{"Image=i", "Network=dev", "Env=KEY=hunter2", "Env=NEW=", "CPU=2"}},
+		{"web.default", `{"settings":{"CPU":[]},"env":{"KEY":"hunter3"}}`, 200, []string{"Image=i", "Network=dev", "Env=KEY=hunter3", "Env=NEW="}},
+		{"web.default", `{"env":{"KEY":"hunter2\nx"}}`, 400, nil},
+		{"web.default", `{"settings":{"Image":["/etc/shadow"]}}`, 400, nil},
+		{"web.default", `{"settings":{"CPU":["0"]}}`, 400, nil},
+		{"web.default", `{"settings":{"Env":["A=b"]}}`, 400, nil},
+		{"web.default", `{"env":{"KEY":null,"NEW":null}}`, 200, []string{"Image=i", "Network=dev"}},
+		{"file.default", `{"settings":{"Image":["/i.tar"],"CPU":["2"]}}`, 200, []string{"Image=/i.tar", "Network=dev", "CPU=2"}},
+		{"file.default", `{"settings":{"Image":["/other.tar"]}}`, 400, nil},
+		{"nope.default", `{}`, 400, nil},
 		{"other.acme", `{}`, 404, nil},
 	} {
 		if c.want == nil {
@@ -125,10 +125,10 @@ func TestChangeBox(t *testing.T) {
 
 func TestRemoveBox(t *testing.T) {
 	objs, bx, h := testPanel(t, admins{"default"})
-	if w := post(h, "/boxes/web/remove", `{}`); w.Code != 400 || !strings.Contains(w.Body.String(), "stop box web first") {
+	if w := post(h, "/boxes/web.default/remove", `{}`); w.Code != 400 || !strings.Contains(w.Body.String(), "stop box web.default first") {
 		t.Errorf("%d %s", w.Code, w.Body)
 	}
-	bx.Report("web", api.State{Phase: api.Stopped})
+	bx.Report("web.default", api.State{Phase: api.Stopped})
 	if w := post(h, "/boxes/other.acme/remove", `{}`); w.Code != 404 || boxOf(objs, "other.acme") == nil {
 		t.Errorf("%d %s", w.Code, w.Body)
 	}
@@ -140,10 +140,10 @@ func TestRemoveBox(t *testing.T) {
 		}
 		return nil
 	}})
-	if w := post(h, "/boxes/web/remove", `{"purge":true}`); w.Code != 500 || boxOf(objs, "web") == nil {
+	if w := post(h, "/boxes/web.default/remove", `{"purge":true}`); w.Code != 500 || boxOf(objs, "web.default") == nil {
 		t.Errorf("%d %s", w.Code, w.Body)
 	}
-	if w := post(h, "/boxes/web/remove", `{}`); w.Code != http.StatusOK || boxOf(objs, "web") != nil || !slices.Equal(purge, []bool{true, false}) {
+	if w := post(h, "/boxes/web.default/remove", `{}`); w.Code != http.StatusOK || boxOf(objs, "web.default") != nil || !slices.Equal(purge, []bool{true, false}) {
 		t.Errorf("%d %s: %v", w.Code, w.Body, purge)
 	}
 }

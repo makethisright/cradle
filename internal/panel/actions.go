@@ -61,10 +61,10 @@ func (p *Plugin) setRoutes(r *http.Request, by map[string]string) error {
 	from := core.Ref{Kind: kind, Name: name}
 	tenant := conf.TenantOf(name)
 	switch {
-	case by[tenant] == "":
-		return errNotFound
 	case kind != conf.KindNetwork && kind != conf.KindService && kind != conf.KindPortal:
 		return errors.New("only a network, service or portal has routes")
+	case by[tenant] == "":
+		return errNotFound
 	case len(req.Changes) == 0:
 		return errors.New("enter a name")
 	}

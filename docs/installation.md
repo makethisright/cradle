@@ -16,7 +16,7 @@ The guest kernel requires ext4, `virtio-pci` with `virtio-blk` and `virtio-net`,
 
 ## Nix and NixOS
 
-- `nix build` produces `cradle` (wrapped with all host tools except `zfs`, which must match the host kernel), `cradle-proxy`, `cradle-inject`, `cradle-wg`, static `cradle-init` in `libexec/cradle`, and shell completions.
+- `nix build` produces `cradle` (wrapped with all host tools except `zfs`, which must match the host kernel), `cradle-proxy`, `cradle-inject`, `cradle-wg`, `cradle-migrate`, static `cradle-init` in `libexec/cradle`, and shell completions.
 - `flake.nix` also provides `guest-kernel`.
 - `nix develop` provides Go and the same toolset.
 - The HTML pages are not in git. `nix build` renders them from `internal/pages/web`, and bundles the admin panel from `internal/panel/web`, with the components of [cy-design-system](https://github.com/makethisright/cy-design-system), pinned in `flake.nix`, in every theme it has: `cy` (default), which has Cradle's own mark, `cyberacme`, and any others. A theme gets plain wording unless `internal/pages/web/build.mjs` has its own for it. The proxy's pages use one theme: `services.cradle.proxy.theme.default = "cyberacme"` on NixOS, or `cradle.override { theme = "cyberacme"; }`. The admin panel starts with it, and also embeds the themes of `theme.selectable` (`panelThemes` in the override), which are all of them unless you set it. Before running `go build` or `go test` by hand, run `nix run .#pages` in the repository root; the flake's `vet`, `test`, `staticcheck`, and `deadcode` apps do it themselves.
@@ -27,7 +27,7 @@ The module configures the host for `cradle`:
 
 - Sets `CRADLE_ZFS`, ZFS, `tun`/`bridge` modules, and IP forwarding.
 - Creates the `cradle` group, and a group `cradle-link-<endpoint>` for each endpoint's socket.
-- Installs `cradle.service` and the guest kernel.
+- Installs `cradle.service`, which runs `cradle-migrate` before the daemon, and the guest kernel.
 - With `proxy.domain` or `proxy.sites`, installs `cradle-proxy.service` (user `cradle-proxy`, `CAP_NET_BIND_SERVICE` only, state in `/var/lib/cradle-proxy`). `proxy.domain` is the endpoint `local`.
 - For each of `relays`, installs `cradle-relay-<name>.service`, which connects the endpoint of that name to [a proxy on another host](remote-proxy.md).
 - Adds a systemd drop-in for `cradle-box@` to set `CRADLE_ZFS`, add host `zfs` to `PATH`, and order after `zfs.target`.
@@ -105,6 +105,30 @@ inputs.cradle.url = "github:makethisright/cradle";
 - `cradle` doesn't read `cyac`'s state, and can't import its exports. [Copy a disk by hand](boxes-and-runtimes.md#copying-a-disk-by-hand) to move a box.
 - Boxes see the same interface under both: the image labels `cyac.nullvoid.space/*`, the files in `/run/cyac`, and the domain `cyac.internal`. The same images therefore work with both.
 
+## Upgrading
+
+`cradle-migrate` upgrades the state of an older version, and does nothing if it is current. The NixOS module runs it before each start of the daemon. On other hosts, add it to `cradle.service` as `ExecStartPre=`. It needs `$CRADLE_ZFS`, and `zfs`, `systemctl` and `systemd-run` on `PATH`. If it fails, the daemon doesn't start. `journalctl -u cradle` shows why, and the next start continues the migration.
+
+A migration can't be undone, and copying `/var/lib/cradle/*.db` alone is not enough to roll back because datasets, logs, and credentials are also renamed. Before an upgrade that has a migration, stop the daemon, snapshot `$CRADLE_ZFS` recursively, and back up `/var/lib/cradle`.
+
+### Egress Portals
+
+`Egress=` on networks is replaced by [portals](specs/portals.md). When the daemon opens a database with `Egress=enforce` on a network that has a `default` route, it moves that route behind `<network>-egress.<tenant>` in `enforce` mode with no allow rules (refusing all domains until allowed) and restarts running boxes on formerly-enforcing networks to remove the old bridge rules. To restore traffic while you build an allowlist, switch the portal to audit mode and then promote observed domains:
+
+```sh
+cradle portal set <portal> --mode audit
+cradle portal allow-observed <portal> --enforce
+```
+
+### Full Names in the Default Tenant
+
+Objects of the tenant `default` used to have no tenant in their name on the host: `web` is now `web.default`. The migration renames their disks, logs and credentials, and stops what runs under the old names, including boxes. Once the daemon is up, the same units start again under their new names.
+
+What you have to change yourself:
+
+- Exposed ports move from `https://<port>.<box>.<root domain>` to `https://<port>.<box>.default.<root domain>`. The old hostnames stop working, and the proxy gets new certificates. The wildcard DNS record stays the same.
+- Scripts and units that name `cradle-box@web`, `/var/lib/cradle/disks/web` or `$CRADLE_ZFS/boxes/web` need `web.default`. So do clients of the API. CLI commands don't change.
+
 ## Releases and Versioning
 
 Versions follow [PrideVer](https://pridever.org) (`PROUD.DEFAULT.SHAME`) and are stored in [VERSION](../VERSION). Nix builds inject it and the commit into `internal/version` via `-ldflags`, so `cradle version` prints `0.1.1 (092066c)`. Plain `go build` reports `dev` with the commit from Go's build info.
@@ -130,6 +154,7 @@ CI (`.github/workflows/go.yml`) builds `.#cradle` and runs `gofmt`, `go vet`, `g
 
 ### Not Tested Yet
 
+- `cradle-migrate` on a real host. `go test` runs it on databases and files, without ZFS or systemd.
 - Reseeding a box and [copying a disk by hand](boxes-and-runtimes.md#copying-a-disk-by-hand) on a real ZFS host.
 - `cradle` and `cyac` running on one host. The NixOS configuration of both together has been evaluated.
 - Routes to services other than `direct` with VMs. They were tested under systemd with real WireGuard, but with network namespaces in place of the boxes.

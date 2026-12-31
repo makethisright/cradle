@@ -94,10 +94,10 @@ func TestRouterZone(t *testing.T) {
 	if want := []string{"10.44.0.0/24", "10.44.1.0/24", "10.44.255.1/32", "10.44.255.3/32"}; !slices.Equal(from, want) {
 		t.Errorf("clients = %v, want %v", from, want)
 	}
-	if e := r.zone.Exits["mullvad"]; len(r.zone.Exits) != 2 || e.Source.String() != "10.44.255.0" || !slices.Equal(e.Upstreams, []string{"10.64.0.1"}) {
+	if e := r.zone.Exits["mullvad.default"]; len(r.zone.Exits) != 2 || e.Source.String() != "10.44.255.0" || !slices.Equal(e.Upstreams, []string{"10.64.0.1"}) {
 		t.Errorf("exits = %+v", r.zone.Exits)
 	}
-	if e := r.zone.Exits["direct"]; !slices.Equal(e.Upstreams, render.DefaultDNS) {
+	if e := r.zone.Exits["direct.default"]; !slices.Equal(e.Upstreams, render.DefaultDNS) {
 		t.Errorf("direct = %+v", e)
 	}
 	names := r.zone.Clients[1].Names
@@ -109,10 +109,10 @@ func TestRouterZone(t *testing.T) {
 func TestRouterAnswers(t *testing.T) {
 	r := newRouterServer(t)
 	r.answers = map[string]string{
-		"mullvad github.com.": "140.82.0.1",
-		"direct github.com.":  "140.82.0.2",
-		"direct example.com.": "192.0.2.1",
-		"mullvad other.com.":  "192.0.2.2",
+		"mullvad.default github.com.": "140.82.0.1",
+		"direct.default github.com.":  "140.82.0.2",
+		"direct.default example.com.": "192.0.2.1",
+		"mullvad.default other.com.":  "192.0.2.2",
 	}
 	dev, ci := r.zone.Clients[1], r.zone.Clients[0]
 	injector := netip.MustParseAddr("10.44.255.3")
@@ -127,19 +127,19 @@ func TestRouterAnswers(t *testing.T) {
 		{devBox, "nanogpt.cyac.internal.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, dev.Names["nanogpt.cyac.internal."], ""},
 		{devBox, "API.example.com.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, dev.Names["api.example.com."], ""},
 		{devBox, "api.example.com.", dnsmessage.TypeHTTPS, dnsmessage.RCodeSuccess, netip.Addr{}, ""},
-		{devBox, "GitHub.com.", dnsmessage.TypeA, dnsmessage.RCodeServerFailure, netip.Addr{}, "mullvad GitHub.com. TypeA"},
-		{devBox, "github.com.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, dev.Mapped["github.com."].VIP, "mullvad github.com. TypeA"},
+		{devBox, "GitHub.com.", dnsmessage.TypeA, dnsmessage.RCodeServerFailure, netip.Addr{}, "mullvad.default GitHub.com. TypeA"},
+		{devBox, "github.com.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, dev.Mapped["github.com."].VIP, "mullvad.default github.com. TypeA"},
 		{devBox, "github.com.", dnsmessage.TypeAAAA, dnsmessage.RCodeSuccess, netip.Addr{}, ""},
 		{devBox, "github.com.", dnsmessage.TypeHTTPS, dnsmessage.RCodeSuccess, netip.Addr{}, ""},
 		{devBox, "github.com.", dnsmessage.TypeSVCB, dnsmessage.RCodeSuccess, netip.Addr{}, ""},
 		{devBox, "github.com.", dnsmessage.TypeALL, dnsmessage.RCodeSuccess, netip.Addr{}, ""},
-		{ciBox, "github.com.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, ci.Mapped["github.com."].VIP, "direct github.com. TypeA"},
+		{ciBox, "github.com.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, ci.Mapped["github.com."].VIP, "direct.default github.com. TypeA"},
 		{devBox, "a.cyac.internal.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, devBox, ""},
 		{devBox, "b.cyac.internal.", dnsmessage.TypeA, dnsmessage.RCodeNameError, netip.Addr{}, ""},
-		{devBox, "example.com.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, netip.MustParseAddr("192.0.2.1"), "direct example.com. TypeA"},
+		{devBox, "example.com.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, netip.MustParseAddr("192.0.2.1"), "direct.default example.com. TypeA"},
 		{ciBox, "example.com.", dnsmessage.TypeA, dnsmessage.RCodeRefused, netip.Addr{}, ""},
 		{ciBox, "nanogpt.cyac.internal.", dnsmessage.TypeA, dnsmessage.RCodeNameError, netip.Addr{}, ""},
-		{injector, "other.com.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, netip.MustParseAddr("192.0.2.2"), "mullvad other.com. TypeA"},
+		{injector, "other.com.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, netip.MustParseAddr("192.0.2.2"), "mullvad.default other.com. TypeA"},
 		{injector, "nanogpt.cyac.internal.", dnsmessage.TypeA, dnsmessage.RCodeNameError, netip.Addr{}, ""},
 		{labBox, "example.com.", dnsmessage.TypeA, dnsmessage.RCodeRefused, netip.Addr{}, ""},
 		{acmeBox, "secret.com.", dnsmessage.TypeA, dnsmessage.RCodeRefused, netip.Addr{}, ""},
@@ -172,7 +172,7 @@ func TestRouterAnswers(t *testing.T) {
 
 // A virtual IP is only handed out once it leads somewhere public.
 func TestMappedFailures(t *testing.T) {
-	const name = "mullvad github.com."
+	const name = "mullvad.default github.com."
 	ask := func(r *routerServer) (dnsmessage.RCode, []netip.Addr) {
 		return parse(t, r.Answer(t.Context(), devBox, query(t, "github.com.", dnsmessage.TypeA)))
 	}

@@ -20,7 +20,7 @@ import (
 func diskRunner(t *testing.T) (r *Runner, a *conf.Box, dev string) {
 	t.Helper()
 	st, dev, img, _ := testStore(t)
-	return &Runner{State: st.Dir, Dataset: "tank"}, &conf.Box{Name: "a", Workload: conf.Workload{Image: img, DiskMB: 1}}, dev
+	return &Runner{State: st.Dir, Dataset: "tank"}, &conf.Box{Name: "a.default", Workload: conf.Workload{Image: img, DiskMB: 1}}, dev
 }
 
 func noOp(string) {}
@@ -45,14 +45,14 @@ func TestDisksBusy(t *testing.T) {
 	if _, err := r.PrepareBox(t.Context(), a, noOp); err != nil {
 		t.Fatal(err)
 	}
-	unlock, err := r.lock(t.Context(), "a")
+	unlock, err := r.lock(t.Context(), "a.default")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.MarkReseed("a", api.Reseed{}); err == nil || !strings.Contains(err.Error(), "in use") {
+	if err := r.MarkReseed("a.default", api.Reseed{}); err == nil || !strings.Contains(err.Error(), "in use") {
 		t.Errorf("reseed: %v", err)
 	}
-	if _, err := r.ExportBox("a"); err == nil || !strings.Contains(err.Error(), "in use") {
+	if _, err := r.ExportBox("a.default"); err == nil || !strings.Contains(err.Error(), "in use") {
 		t.Errorf("export: %v", err)
 	}
 	ended, cancel := context.WithCancel(t.Context())
@@ -61,7 +61,7 @@ func TestDisksBusy(t *testing.T) {
 		t.Errorf("start: %v", err)
 	}
 	unlock()
-	if err := r.MarkReseed("a", api.Reseed{}); err != nil {
+	if err := r.MarkReseed("a.default", api.Reseed{}); err != nil {
 		t.Errorf("reseed after the lock was released: %v", err)
 	}
 }
@@ -82,7 +82,7 @@ func TestPullImage(t *testing.T) {
 	}
 
 	done := make(chan error, 1)
-	go func() { done <- r.PullImage(&conf.Box{Name: "b", Workload: a.Workload}) }()
+	go func() { done <- r.PullImage(&conf.Box{Name: "b.default", Workload: a.Workload}) }()
 	<-asked
 	r.Close()
 	if err := <-done; err == nil {
@@ -154,36 +154,36 @@ func TestPrepareAfterClose(t *testing.T) {
 // Image reads a record once, until the disk changes.
 func TestImageRemembers(t *testing.T) {
 	r, a, _ := diskRunner(t)
-	if b := r.Image("a"); b != nil {
+	if b := r.Image("a.default"); b != nil {
 		t.Errorf("a record before the first start: %+v", b)
 	}
 	first, err := r.PrepareBox(t.Context(), a, noOp)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b := r.Image("a"); b != first {
+	if b := r.Image("a.default"); b != first {
 		t.Errorf("got %+v, want what the start made", b)
 	}
 
 	r = &Runner{State: r.State, Dataset: r.Dataset}
-	read := r.Image("a")
+	read := r.Image("a.default")
 	if read == nil || read.MachineID != first.MachineID {
 		t.Fatalf("after a restart: %+v", read)
 	}
-	if b := r.Image("a"); b != read {
+	if b := r.Image("a.default"); b != read {
 		t.Error("read twice")
 	}
-	err = r.edit("a", func(st box.Store, b *box.Record) error {
+	err = r.edit("a.default", func(st box.Store, b *box.Record) error {
 		b.MachineID = "changed"
 		return st.SetRecord(b)
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b := r.Image("a"); b == nil || b.MachineID != "changed" {
+	if b := r.Image("a.default"); b == nil || b.MachineID != "changed" {
 		t.Errorf("after a change: %+v", b)
 	}
-	if err := r.DestroyDisks("a"); err != nil {
+	if err := r.DestroyDisks("a.default"); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -26,14 +26,14 @@ func TestReplaceEgress(t *testing.T) {
 			return err
 		}
 		for _, o := range []conf.Object{
-			network("audited", route, audit),
+			network("audited.default", route, audit),
 			network("strict.acme", named, route, enforce),
-			network("plain", route),
-			network("names", named, enforce),
-			network("a-network-with-the-longest-name", route, audit),
-			network("taken", route, audit),
-			{Kind: conf.KindPortal, Name: "taken-egress"},
-			{Kind: conf.KindBox, Name: "web", Settings: []conf.Setting{{Key: "Image", Value: "i"}, {Key: "Network", Value: "audited"}}},
+			network("plain.default", route),
+			network("names.default", named, enforce),
+			network("a-network-with-the-longest-name.default", route, audit),
+			network("taken.default", route, audit),
+			{Kind: conf.KindPortal, Name: "taken-egress.default"},
+			{Kind: conf.KindBox, Name: "web.default", Settings: []conf.Setting{{Key: "Image", Value: "i"}, {Key: "Network", Value: "audited"}}},
 		} {
 			if err := saveObject(tx, o); err != nil {
 				return err
@@ -63,16 +63,16 @@ func TestReplaceEgress(t *testing.T) {
 		if len(st.Problems) > 0 {
 			t.Errorf("problems: %v", st.Problems)
 		}
-		if len(st.Config.Portals) != 5 || st.Config.Boxes["web"] == nil {
+		if len(st.Config.Portals) != 5 || st.Config.Boxes["web.default"] == nil {
 			t.Errorf("portals %v, boxes %v", st.Config.Portals, st.Config.Boxes)
 		}
 		for name, want := range map[string]struct{ portal, mode, exit string }{
-			"audited":                         {"audited-egress", conf.Audit, "direct"},
-			"strict.acme":                     {"strict-egress.acme", conf.Enforce, "direct.acme"},
-			"a-network-with-the-longest-name": {"a-network-with-the-l-egress", conf.Audit, "direct"},
-			"taken":                           {"taken-egress-2", conf.Audit, "direct"},
-			"plain":                           {},
-			"names":                           {},
+			"audited.default": {"audited-egress.default", conf.Audit, "direct.default"},
+			"strict.acme":     {"strict-egress.acme", conf.Enforce, "direct.acme"},
+			"a-network-with-the-longest-name.default": {"a-network-with-the-l-egress.default", conf.Audit, "direct.default"},
+			"taken.default": {"taken-egress-2.default", conf.Audit, "direct.default"},
+			"plain.default": {},
+			"names.default": {},
 		} {
 			var got string
 			for _, r := range st.Config.Networks[name].Routes {

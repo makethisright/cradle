@@ -97,8 +97,8 @@ func newPortalHost(t *testing.T) *portalHost {
 		return b, err
 	})
 	must(h.objs.Apply(core.Change{Put: []conf.Object{
-		{Kind: conf.KindPortal, Name: "out", Settings: []conf.Setting{{Key: "Route", Value: "default service:direct"}}},
-		{Kind: conf.KindNetwork, Name: "dev", Settings: []conf.Setting{{Key: "Route", Value: "default portal:out"}}},
+		{Kind: conf.KindPortal, Name: "out.default", Settings: []conf.Setting{{Key: "Route", Value: "default service:direct"}}},
+		{Kind: conf.KindNetwork, Name: "dev.default", Settings: []conf.Setting{{Key: "Route", Value: "default portal:out"}}},
 	}}))
 	h.start(t)
 	return h
@@ -131,12 +131,12 @@ func (h *portalHost) start(t *testing.T) {
 	}
 }
 
-func (h *portalHost) mode() string { return must(h.objs.Load()).Config.Portals["out"].Mode }
+func (h *portalHost) mode() string { return must(h.objs.Load()).Config.Portals["out.default"].Mode }
 
 func (h *portalHost) lookup(t *testing.T, name, verdict, addr string) {
 	t.Helper()
 	data := must(json.Marshal(dns.Lookup{
-		Portal: "out", From: netip.MustParseAddr("10.44.0.3"), Name: name, Type: "A",
+		Portal: "out.default", From: netip.MustParseAddr("10.44.0.3"), Name: name, Type: "A",
 		Verdict: verdict, Addresses: []netip.Addr{netip.MustParseAddr(addr)},
 	}))
 	if err := h.helper.Handle(string(data)); err != nil {
@@ -145,7 +145,7 @@ func (h *portalHost) lookup(t *testing.T, name, verdict, addr string) {
 }
 
 func (h *portalHost) decide(ctx context.Context, domain, action string) error {
-	return h.Decide(ctx, core.PortalDecision{Portal: "out", Changes: []core.PortalRuleChange{{Pattern: domain, Action: action}}})
+	return h.Decide(ctx, core.PortalDecision{Portal: "out.default", Changes: []core.PortalRuleChange{{Pattern: domain, Action: action}}})
 }
 
 func TestPortalLifecycle(t *testing.T) {
@@ -156,7 +156,7 @@ func TestPortalLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	res, err := h.AllowObserved(ctx, core.AllowObservedRequest{Portal: "out", Enforce: true})
+	res, err := h.AllowObserved(ctx, core.AllowObservedRequest{Portal: "out.default", Enforce: true})
 	if err != nil || h.mode() != conf.Enforce || !slices.Equal(res.Allowed, []string{"a.example.com"}) {
 		t.Fatalf("%+v, %v, mode %s", res, err, h.mode())
 	}
@@ -168,7 +168,7 @@ func TestPortalLifecycle(t *testing.T) {
 	}
 
 	h.start(t)
-	if _, err := h.Observe(ctx, core.PortalQuery{Portal: "out"}); err != nil { // drains, as Run does
+	if _, err := h.Observe(ctx, core.PortalQuery{Portal: "out.default"}); err != nil { // drains, as Run does
 		t.Fatal(err)
 	}
 	if !h.sets.allows("93.184.216.1") || h.sets.allows("93.184.216.2") {
@@ -210,11 +210,11 @@ func TestPortalSyncFails(t *testing.T) {
 	if err := h.decide(ctx, "a.example.com", conf.ActionAllow); !errors.Is(err, core.ErrNotApplied) {
 		t.Errorf("a rule that the router doesn't follow: %v", err)
 	}
-	if err := h.SetMode(ctx, "out", conf.Enforce, core.AuditActor{}); err == nil || h.mode() != conf.Audit {
+	if err := h.SetMode(ctx, "out.default", conf.Enforce, core.AuditActor{}); err == nil || h.mode() != conf.Audit {
 		t.Errorf("enforces without the allowed addresses: %v, mode %s", err, h.mode())
 	}
 	h.sets.fail = nil
-	if _, err := h.Observe(ctx, core.PortalQuery{Portal: "out"}); err != nil {
+	if _, err := h.Observe(ctx, core.PortalQuery{Portal: "out.default"}); err != nil {
 		t.Fatal(err)
 	}
 	if !h.sets.allows("93.184.216.1") {

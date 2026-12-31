@@ -2,7 +2,7 @@
 
 ## Disks and Image Seeding
 
-A box uses a persistent ext4 filesystem on a sparse ZFS zvol. Each box has a ZFS dataset of its own, `$CRADLE_ZFS/boxes/<name>`, which holds its disks and the files that go with them:
+A box uses a persistent ext4 filesystem on a sparse ZFS zvol. Each box has a ZFS dataset of its own, `$CRADLE_ZFS/boxes/<name>.<tenant>`, which holds its disks and the files that go with them:
 
 | Path | What it is |
 | --- | --- |
@@ -15,9 +15,9 @@ A box uses a persistent ext4 filesystem on a sparse ZFS zvol. Each box has a ZFS
 | `image.json` | Full metadata for the root disk, written before each export. `cradle` only reads it on import, or for a root disk without `cradle:record`. |
 | `reseed` | A reseed `cradle reseed` asked for. |
 
-The files live in the dataset's mount point, `/var/lib/cradle/disks/<name>`. Each root disk carries a `cradle:record` ZFS property holding the image it came from, the SHA-256 of its defaults file, and the data disk's volumes (`kept_volumes`). Because `zfs rename` moves a disk and its property together, an interrupted reseed leaves the box with either the old disk or the new one, and the next start finishes or retries it.
+The files live in the dataset's mount point, `/var/lib/cradle/disks/<name>.<tenant>`. Each root disk carries a `cradle:record` ZFS property holding the image it came from, the SHA-256 of its defaults file, and the data disk's volumes (`kept_volumes`). Because `zfs rename` moves a disk and its property together, an interrupted reseed leaves the box with either the old disk or the new one, and the next start finishes or retries it.
 
-Only the daemon modifies disks and their metadata files. Before starting a VM, `cradle-box@<name>` asks the daemon to prepare the box's disks and logs its progress. The daemon runs at most one disk operation per box at a time, so `cradle reseed` and `cradle export` fail while a start is preparing the box. Each image is unpacked once even if several boxes are waiting on it, with at most **2** images unpacking concurrently.
+Only the daemon modifies disks and their metadata files. Before starting a VM, `cradle-box@<name>.<tenant>` asks the daemon to prepare the box's disks and logs its progress. The daemon runs at most one disk operation per box at a time, so `cradle reseed` and `cradle export` fail while a start is preparing the box. Each image is unpacked once even if several boxes are waiting on it, with at most **2** images unpacking concurrently.
 
 When a box is added, the daemon pulls and unpacks its image in the background so the first start only has to clone it. A start while the pull is in progress waits for it. If the pull fails or is cancelled by a daemon restart, the first start pulls the image instead. A changed `Image=` is pulled on the next start.
 
@@ -26,7 +26,7 @@ On a box's first start:
 1. `cradle` resolves `Image=` (a registry reference or an uncompressed `docker save` tarball) to the platform config digest.
 2. If the digest is not cached, `cradle` unpacks it onto `$CRADLE_ZFS/images/<id>` (ext4, minimum **1 GiB**) with an empty `/etc/machine-id`.
 3. `cradle` writes the image defaults to `/var/lib/cradle/images/<id>.json` and snapshots the volume as `@base`. An image without that snapshot is treated as incomplete and unpacked again.
-4. `cradle` clones the snapshot to `$CRADLE_ZFS/boxes/<name>/new`, grows the clone to `DiskSize=`, and renames it to `root`. A `DiskSize=` smaller than the image volume is an error.
+4. `cradle` clones the snapshot to `$CRADLE_ZFS/boxes/<name>.<tenant>/new`, grows the clone to `DiskSize=`, and renames it to `root`. A `DiskSize=` smaller than the image volume is an error.
 5. `cradle` records the last seed time in the image's ZFS property `cradle:last_used`. `cradle prune [<unused for>]` (default **30d**) destroys images not seeded from in that time that no disk is cloned from, including a box's previous disk from its last reseed.
 
 On every start, `cradle` writes `/etc/machine-id` (kept across reseeds), `/etc/systemd/network/10-cyac.network`, and `/etc/resolv.conf`. On the first start, it writes the hostname and `/etc/hosts` if missing. All other changes persist across stops, starts, and host reboots.
@@ -57,10 +57,10 @@ Unless `Root=keep` or the image label `cyac.nullvoid.space/root=keep` is set (or
 
 Box volumes combine image `VOLUME` entries and `Volume=` keys.
 
-- All volumes of a box share one ext4 zvol at `$CRADLE_ZFS/boxes/<name>/data`, sized to `DataSize=` (or `DiskSize=` if unset).
+- All volumes of a box share one ext4 zvol at `$CRADLE_ZFS/boxes/<name>.<tenant>/data`, sized to `DataSize=` (or `DiskSize=` if unset).
 - Each volume uses a systemd-escaped directory name (for example, `var-lib-docker` for `/var/lib/docker`). `cradle-init` bind-mounts volumes from `/dev/vdb`.
 - A new volume is copied once from the root disk at that path, or from an existing parent volume on the data disk if nested inside one. A volume added during a reseed is copied from the previous root if present there.
-- Volume lists only grow. To remove a volume, stop the box, read the property with `zfs get -H -o value cradle:record $CRADLE_ZFS/boxes/<name>/root`, write it back without that path in `kept_volumes` using `zfs set 'cradle:record=<json>' $CRADLE_ZFS/boxes/<name>/root`, and remove its directory from the data disk.
+- Volume lists only grow. To remove a volume, stop the box, read the property with `zfs get -H -o value cradle:record $CRADLE_ZFS/boxes/<name>.<tenant>/root`, write it back without that path in `kept_volumes` using `zfs set 'cradle:record=<json>' $CRADLE_ZFS/boxes/<name>.<tenant>/root`, and remove its directory from the data disk.
 - A volume path must be absolute and must not be `/`. `cradle-init` mounts volumes before it writes the network config, so a volume can be mounted over `/etc`.
 
 Increasing `DiskSize=` grows the root zvol on the next start, and grows the data zvol if `DataSize=` is unset. Neither disk shrinks. `cradle` doesn't grow the root disk's filesystem. The guest must do it, with `x-systemd.growfs` in the image's `/etc/fstab` or by running `resize2fs /dev/vda`. For the data disk, the host runs an offline `e2fsck -fp` and `resize2fs` on start.
@@ -90,18 +90,18 @@ To rename a box, export it, import the file under the new name, and then remove 
 
 ## Copying a Disk by Hand
 
-`cradle` starts a box from any dataset at `$CRADLE_ZFS/boxes/<name>` that has a `root` zvol and an `image.json`, which it reads on the first start. This is how a box moves over from another runtime with the same layout, such as `cyac`. `cradle` never does it for you.
+`cradle` starts a box from any dataset at `$CRADLE_ZFS/boxes/<name>.<tenant>` that has a `root` zvol and an `image.json`, which it reads on the first start. This is how a box moves over from another runtime with the same layout, such as `cyac`. `cradle` never does it for you.
 
 This copies the box `web` from `cyac`. The old box stays as it is, but must be stopped:
 
 ```sh
 old=rpool/cyac/boxes/web
-new=rpool/cradle/boxes/web
+new=rpool/cradle/boxes/web.default   # <name>.<tenant>
 
 cyac stop web
 zfs snapshot -r $old@copy
 zfs create -p ${new%/*}
-zfs send $old@copy | zfs receive -u -o mountpoint=/var/lib/cradle/disks/web $new
+zfs send $old@copy | zfs receive -u -o mountpoint=/var/lib/cradle/disks/web.default $new
 zfs send $old/root@copy | zfs receive -u -o volmode=dev $new/root
 zfs send $old/data@copy | zfs receive -u -o volmode=dev $new/data   # only if it has a data disk
 zfs destroy -r $old@copy
@@ -112,13 +112,13 @@ cradle new web --network dev --start
 
 - If `/var/lib/cyac/disks/web` holds a `next.json`, or its `image.json` has `fill_from`, a reseed hasn't finished. Start the box under `cyac` once before you copy it, because the copy leaves out the `new` and `prev` disks.
 - Don't pass `--image`. Without it, the box keeps its disk. With it, the box is reseeded if the image has changed since.
-- The copy can have another name: change it in `new`, in `mountpoint=` and in `cradle new`.
+- The copy can have another name or tenant: change it in `new`, in `mountpoint=` and in `cradle new`.
 - Pass the other settings to `cradle new`. `cyac`'s are in `/var/lib/cyac/conf`. A disk smaller than `--disk` (default **50G**) grows on the first start.
 - Grants, exposed ports and credentials aren't copied.
 - The copy has the machine ID and SSH host keys of the original. Before you run both on the same network, replace the SSH host keys and change the machine ID (in `image.json` before the first start, or in `machine-id` after it).
 - Destroy the `@copy` snapshots, as above. While one exists, `cradle` can't reseed the box or destroy its disks.
 
-For a root disk without an `image.json`, such as an ext4 filesystem you made yourself, create the dataset with `zfs create -p -o mountpoint=/var/lib/cradle/disks/<name> $CRADLE_ZFS/boxes/<name>`. Put the zvol in it as `root`, and write `{"init":["/sbin/init"]}` to `image.json` in the mount point.
+For a root disk without an `image.json`, such as an ext4 filesystem you made yourself, create the dataset with `zfs create -p -o mountpoint=/var/lib/cradle/disks/<name>.<tenant> $CRADLE_ZFS/boxes/<name>.<tenant>`. Put the zvol in it as `root`, and write `{"init":["/sbin/init"]}` to `image.json` in the mount point.
 
 ## Execution Modes
 

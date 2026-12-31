@@ -58,7 +58,7 @@ func exists(path string) bool {
 // cradle.target starts once per boot, and only then.
 func TestSync(t *testing.T) {
 	s := testServer(t)
-	add(t, s, conf.KindNetwork, "out", "Route=default service:direct")
+	add(t, s, conf.KindNetwork, "out.default", "Route=default service:direct")
 	f := fakeSystemctl(s)
 	for _, want := range [][]string{{"daemon-reload", "start --no-block cradle.target"}, {"daemon-reload"}} {
 		f.calls = nil
@@ -69,7 +69,7 @@ func TestSync(t *testing.T) {
 			t.Errorf("systemctl %q, want %q", f.calls, want)
 		}
 	}
-	for _, path := range []string{filepath.Join(s.Objects.Units, "cradle-box@a.service"), filepath.Join(s.Objects.Zones, "default.json")} {
+	for _, path := range []string{filepath.Join(s.Objects.Units, "cradle-box@a.default.service"), filepath.Join(s.Objects.Zones, "default.json")} {
 		if !exists(path) {
 			t.Errorf("no %s", path)
 		}
@@ -78,7 +78,7 @@ func TestSync(t *testing.T) {
 
 // Each change does no more to running routers and services than it needs.
 func TestApply(t *testing.T) {
-	const object, routes = "/v1/objects/", "/v1/objects/network/dev/routes"
+	const object, routes = "/v1/objects/", "/v1/objects/network/dev.default/routes"
 	unit := func(settings ...string) []api.Setting {
 		var out []api.Setting
 		for _, s := range settings {
@@ -87,7 +87,7 @@ func TestApply(t *testing.T) {
 		}
 		return out
 	}
-	running := []string{"network/dev", "router/default"}
+	running := []string{"network/dev.default", "router/default"}
 	for name, c := range map[string]struct {
 		services []string // <name> <setting>,...
 		routes   string   // of the network dev, separated by commas
@@ -99,7 +99,7 @@ func TestApply(t *testing.T) {
 		want     []string // systemctl calls after daemon-reload
 	}{
 		"first route": {
-			started: []string{"network/dev"},
+			started: []string{"network/dev.default"},
 			method:  "PUT", path: routes, body: api.Attach{Service: "direct"},
 			want: []string{"start cradle-router@default.service"},
 		},
@@ -115,55 +115,55 @@ func TestApply(t *testing.T) {
 		"new service": {
 			routes:  "default service:direct",
 			started: running, active: []string{"api.service"},
-			method: "POST", path: object + "service/api", body: unit("Unit=api.service"),
+			method: "POST", path: object + "service/api.default", body: unit("Unit=api.service"),
 			want: []string{"reload cradle-router@default.service", "restart api.service"},
 		},
 		"first route to a service": {
-			services: []string{"api Unit=api.service"},
+			services: []string{"api.default Unit=api.service"},
 			routes:   "default service:direct",
 			started:  running,
 			method:   "PUT", path: routes, body: api.Attach{Service: "api"},
-			want: []string{"reload cradle-router@default.service", "start cradle-attach@api.service"},
+			want: []string{"reload cradle-router@default.service", "start cradle-attach@api.default.service"},
 		},
 		"another name to a service": {
-			services: []string{"api Unit=api.service"},
+			services: []string{"api.default Unit=api.service"},
 			routes:   "api.cyac.internal service:api",
-			started:  append(running, "netns/api", "attach/api"),
+			started:  append(running, "netns/api.default", "attach/api.default"),
 			method:   "PUT", path: routes, body: api.Attach{Service: "api", Names: []string{"api.com"}},
-			want: []string{"reload cradle-router@default.service", "restart cradle-attach@api.service"},
+			want: []string{"reload cradle-router@default.service", "restart cradle-attach@api.default.service"},
 		},
 		"new exit": {
 			routes:  "default service:direct",
 			started: running,
-			method:  "POST", path: object + "service/vpn", body: unit("Unit=vpn.service", "Exit=wg0"),
+			method:  "POST", path: object + "service/vpn.default", body: unit("Unit=vpn.service", "Exit=wg0"),
 			want: []string{"restart cradle-router@default.service"},
 		},
 		"other units": {
-			services: []string{"api Unit=api.service,Unit=log.service"},
+			services: []string{"api.default Unit=api.service,Unit=log.service"},
 			routes:   "api.cyac.internal service:api",
-			started:  append(running, "netns/api", "attach/api"),
-			method:   "PATCH", path: object + "service/api", body: api.Patch{"Unit": {"api.service"}},
-			want: []string{"stop log.service", "restart cradle-netns@api.service", "start cradle-attach@api.service"},
+			started:  append(running, "netns/api.default", "attach/api.default"),
+			method:   "PATCH", path: object + "service/api.default", body: api.Patch{"Unit": {"api.service"}},
+			want: []string{"stop log.service", "restart cradle-netns@api.default.service", "start cradle-attach@api.default.service"},
 		},
 		"other setting of a prefab": {
-			services: []string{"api Type=echo,Text=a"},
+			services: []string{"api.default Type=echo,Text=a"},
 			routes:   "api.cyac.internal service:api",
-			started:  append(running, "netns/api", "attach/api"), active: []string{"cradle-service@api.service"},
-			method: "PATCH", path: object + "service/api", body: api.Patch{"Text": {"b"}},
-			want: []string{"restart cradle-service@api.service", "start cradle-attach@api.service"},
+			started:  append(running, "netns/api.default", "attach/api.default"), active: []string{"cradle-service@api.default.service"},
+			method: "PATCH", path: object + "service/api.default", body: api.Patch{"Text": {"b"}},
+			want: []string{"restart cradle-service@api.default.service", "start cradle-attach@api.default.service"},
 		},
 		"prefab instead of units": {
-			services: []string{"api Unit=api.service"},
+			services: []string{"api.default Unit=api.service"},
 			routes:   "api.cyac.internal service:api",
-			started:  append(running, "netns/api", "attach/api"),
-			method:   "PATCH", path: object + "service/api", body: api.Patch{"Unit": nil, "Type": {"echo"}},
-			want: []string{"stop api.service", "restart cradle-netns@api.service", "start cradle-attach@api.service"},
+			started:  append(running, "netns/api.default", "attach/api.default"),
+			method:   "PATCH", path: object + "service/api.default", body: api.Patch{"Unit": nil, "Type": {"echo"}},
+			want: []string{"stop api.service", "restart cradle-netns@api.default.service", "start cradle-attach@api.default.service"},
 		},
 		"prefab gone": {
-			services: []string{"api Type=echo"},
+			services: []string{"api.default Type=echo"},
 			routes:   "default service:direct",
-			method:   "DELETE", path: object + "service/api",
-			want: []string{"stop cradle-attach@api.service cradle-netns@api.service cradle-service@api.service"},
+			method:   "DELETE", path: object + "service/api.default",
+			want: []string{"stop cradle-attach@api.default.service cradle-netns@api.default.service cradle-service@api.default.service"},
 		},
 		"another tenant": {
 			routes:  "default service:direct",
@@ -171,8 +171,8 @@ func TestApply(t *testing.T) {
 			method:  "POST", path: object + "network/lab.acme", body: unit("Route=default service:direct"),
 		},
 		"box gone": {
-			method: "DELETE", path: object + "box/a",
-			want: []string{"stop cradle-box@a.service"},
+			method: "DELETE", path: object + "box/a.default",
+			want: []string{"stop cradle-box@a.default.service"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -183,7 +183,7 @@ func TestApply(t *testing.T) {
 				add(t, s, conf.KindService, name, strings.Split(settings, ",")...)
 			}
 			if c.routes != "" {
-				mustCall(t, handler(s), "PATCH", object+"network/dev", api.Patch{"Route": strings.Split(c.routes, ",")}, nil)
+				mustCall(t, handler(s), "PATCH", object+"network/dev.default", api.Patch{"Route": strings.Split(c.routes, ",")}, nil)
 			}
 			if err := s.Objects.Sync(); err != nil {
 				t.Fatal(err)
@@ -203,13 +203,13 @@ func TestApply(t *testing.T) {
 func TestObjects(t *testing.T) {
 	s := testServer(t)
 	h := handler(s)
-	const a = "/v1/objects/box/a"
+	const a = "/v1/objects/box/a.default"
 
 	mustCall(t, h, "PATCH", a, api.Patch{"Memory": {"4G"}, "Env": {"A=1", "B=2"}, "Image": {"j"}}, nil)
 	var o api.Object
 	mustCall(t, h, "GET", a, nil, &o)
 	want := []api.Setting{{Key: "Image", Value: "j"}, {Key: "Network", Value: "dev"}, {Key: "Env", Value: "A=1"}, {Key: "Env", Value: "B=2"}, {Key: "Memory", Value: "4G"}}
-	if o.Kind != conf.KindBox || o.Name != "a" || o.Error != "" || !slices.Equal(o.Settings, want) {
+	if o.Kind != conf.KindBox || o.Name != "a.default" || o.Error != "" || !slices.Equal(o.Settings, want) {
 		t.Errorf("got %+v, want settings %v", o, want)
 	}
 	mustCall(t, h, "PATCH", a, api.Patch{"Env": nil}, nil)
@@ -226,18 +226,18 @@ func TestObjects(t *testing.T) {
 		body         any
 		want         string
 	}{
-		{"POST", a, []api.Setting{{Key: "Network", Value: "dev"}}, "box a already exists"},
-		{"POST", "/v1/objects/box/c", []api.Setting{{Key: "Network", Value: "nope"}}, "box c: "},
+		{"POST", a, []api.Setting{{Key: "Network", Value: "dev"}}, "box a.default already exists"},
+		{"POST", "/v1/objects/box/c.default", []api.Setting{{Key: "Network", Value: "nope"}}, "box c.default: "},
 		{"POST", "/v1/objects/box/c.nope", []api.Setting{{Key: "Network", Value: "dev"}}, "box c.nope: "},
 		{"POST", "/v1/objects/network/c.nope", nil, `no tenant "nope"`},
-		{"POST", "/v1/objects/router/c", nil, "unknown kind"},
+		{"POST", "/v1/objects/router/c.default", nil, "unknown kind"},
 		{"PATCH", a, api.Patch{"Memory": {"lots"}}, "want a size"},
-		{"PATCH", "/v1/objects/box/nope", api.Patch{}, "no box nope"},
-		{"DELETE", "/v1/objects/network/dev", nil, "this would break box a"},
-		{"DELETE", "/v1/objects/network/dev?purge=yes", nil, "only a box"},
-		{"DELETE", "/v1/objects/box/nope", nil, "no box nope"},
-		{"PUT", "/v1/objects/network/dev/routes", api.Attach{Service: "nope"}, "no service nope"},
-		{"DELETE", "/v1/objects/network/dev/routes?service=direct", nil, "no route to service direct"},
+		{"PATCH", "/v1/objects/box/nope.default", api.Patch{}, "no box nope.default"},
+		{"DELETE", "/v1/objects/network/dev.default", nil, "this would break box a.default"},
+		{"DELETE", "/v1/objects/network/dev.default?purge=yes", nil, "only a box"},
+		{"DELETE", "/v1/objects/box/nope.default", nil, "no box nope.default"},
+		{"PUT", "/v1/objects/network/dev.default/routes", api.Attach{Service: "nope"}, "no service nope.default"},
+		{"DELETE", "/v1/objects/network/dev.default/routes?service=direct", nil, "no route to service direct"},
 	} {
 		if got := refused(t, s, c.method, c.path, c.body); !strings.Contains(got, c.want) {
 			t.Errorf("%s %s: %q, want %q", c.method, c.path, got, c.want)
@@ -247,16 +247,16 @@ func TestObjects(t *testing.T) {
 
 func TestRestartService(t *testing.T) {
 	s := testServer(t)
-	add(t, s, conf.KindService, "prefab", "Type=echo")
-	add(t, s, conf.KindService, "own", "Unit=a.service", "Unit=b.service")
-	add(t, s, conf.KindService, "lan", "Kind=direct")
+	add(t, s, conf.KindService, "prefab.default", "Type=echo")
+	add(t, s, conf.KindService, "own.default", "Unit=a.service", "Unit=b.service")
+	add(t, s, conf.KindService, "lan.default", "Kind=direct")
 	f := fakeSystemctl(s)
-	mustCall(t, handler(s), "POST", "/v1/objects/service/prefab/restart", nil, nil)
-	mustCall(t, handler(s), "POST", "/v1/objects/service/own/restart", nil, nil)
-	if want := []string{"restart cradle-service@prefab.service", "restart a.service b.service"}; !slices.Equal(f.calls, want) {
+	mustCall(t, handler(s), "POST", "/v1/objects/service/prefab.default/restart", nil, nil)
+	mustCall(t, handler(s), "POST", "/v1/objects/service/own.default/restart", nil, nil)
+	if want := []string{"restart cradle-service@prefab.default.service", "restart a.service b.service"}; !slices.Equal(f.calls, want) {
 		t.Errorf("systemctl %q, want %q", f.calls, want)
 	}
-	for name, want := range map[string]string{"lan": "nothing to restart", "nope": "no service nope"} {
+	for name, want := range map[string]string{"lan.default": "nothing to restart", "nope.default": "no service nope.default"} {
 		if got := refused(t, s, "POST", "/v1/objects/service/"+name+"/restart", nil); !strings.Contains(got, want) {
 			t.Errorf("%s: %q, want %q", name, got, want)
 		}
@@ -266,9 +266,9 @@ func TestRestartService(t *testing.T) {
 func TestServiceUnits(t *testing.T) {
 	s := testServer(t)
 	save(t, s, core.Change{AddTenants: []string{"acme"}})
-	add(t, s, conf.KindService, "prefab", "Type=echo")
-	add(t, s, conf.KindService, "own", "Unit=a.service", "Unit=b.service")
-	add(t, s, conf.KindService, "lan", "Kind=direct")
+	add(t, s, conf.KindService, "prefab.default", "Type=echo")
+	add(t, s, conf.KindService, "own.default", "Unit=a.service", "Unit=b.service")
+	add(t, s, conf.KindService, "lan.default", "Kind=direct")
 	add(t, s, conf.KindService, "other.acme", "Type=echo")
 	s.Objects.States = func(units ...string) (out []string, err error) {
 		for _, u := range units {
@@ -278,8 +278,8 @@ func TestServiceUnits(t *testing.T) {
 	}
 	got, err := s.Objects.ServiceUnits(conf.DefaultTenant)
 	want := map[string][]core.Unit{
-		"prefab": {{Name: "cradle-service@prefab.service", State: "is cradle-service@prefab.service"}},
-		"own":    {{Name: "a.service", State: "is a.service"}, {Name: "b.service", State: "is b.service"}},
+		"prefab.default": {{Name: "cradle-service@prefab.default.service", State: "is cradle-service@prefab.default.service"}},
+		"own.default":    {{Name: "a.service", State: "is a.service"}, {Name: "b.service", State: "is b.service"}},
 	}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("%v, %v; want %v", got, err, want)
@@ -291,31 +291,31 @@ func TestBoxUnits(t *testing.T) {
 	s := testServer(t)
 	f := fakeSystemctl(s)
 	for _, path := range []string{"start", "stop", "restart"} {
-		mustCall(t, handler(s), "POST", "/v1/boxes/a/"+path, nil, nil)
+		mustCall(t, handler(s), "POST", "/v1/boxes/a.default/"+path, nil, nil)
 	}
-	if err := errors.Join(s.Boxes.Start("a", false), s.Boxes.Stop("a", false), s.Boxes.Restart("a", false)); err != nil {
+	if err := errors.Join(s.Boxes.Start("a.default", false), s.Boxes.Stop("a.default", false), s.Boxes.Restart("a.default", false)); err != nil {
 		t.Error(err)
 	}
-	const unit = " cradle-box@a.service"
+	const unit = " cradle-box@a.default.service"
 	want := []string{"start" + unit, "stop" + unit, "restart" + unit, "start --no-block" + unit, "stop --no-block" + unit, "restart --no-block" + unit}
 	if !slices.Equal(f.calls, want) {
 		t.Errorf("systemctl %q, want %q", f.calls, want)
 	}
-	if err := s.Boxes.Start("nope", false); err == nil || len(f.calls) != len(want) {
+	if err := s.Boxes.Start("nope.default", false); err == nil || len(f.calls) != len(want) {
 		t.Errorf("started a box that isn't there: %v, %q", err, f.calls)
 	}
 }
 
 func TestAttachDetach(t *testing.T) {
 	s := testServer(t)
-	add(t, s, conf.KindService, "api", "Unit=api.service")
-	const path = "/v1/objects/network/dev/routes"
+	add(t, s, conf.KindService, "api.default", "Unit=api.service")
+	const path = "/v1/objects/network/dev.default/routes"
 	mustCall(t, handler(s), "PUT", path, api.Attach{Service: "direct"}, nil)
 	mustCall(t, handler(s), "PUT", path, api.Attach{Service: "api"}, nil)
 	mustCall(t, handler(s), "PUT", path, api.Attach{Service: "api", Names: []string{"a.com", "b.com"}}, nil)
 	mustCall(t, handler(s), "DELETE", path+"?service=api&name=a.com", nil, nil)
 	var o api.Object
-	mustCall(t, handler(s), "GET", "/v1/objects/network/dev", nil, &o)
+	mustCall(t, handler(s), "GET", "/v1/objects/network/dev.default", nil, &o)
 	want := []api.Setting{{Key: "Route", Value: "default service:direct"}, {Key: "Route", Value: "api.cyac.internal service:api"}, {Key: "Route", Value: "b.com service:api"}}
 	if !slices.Equal(o.Settings, want) {
 		t.Errorf("got %+v, want %+v", o.Settings, want)
@@ -325,15 +325,15 @@ func TestAttachDetach(t *testing.T) {
 func TestSecrets(t *testing.T) {
 	s := testServer(t)
 	h := handler(s)
-	const path, service = "/v1/secrets/key", "/v1/objects/service/"
+	const path, service = "/v1/secrets/key.default", "/v1/objects/service/"
 	value := api.SetSecret{Value: []byte("x\n")}
 	uses := []api.Setting{{Key: "Type", Value: "echo"}, {Key: "Key", Value: "secret:key"}}
 
-	if err := refused(t, s, "POST", service+"api", uses); !strings.Contains(err, "no secret key") {
+	if err := refused(t, s, "POST", service+"api.default", uses); !strings.Contains(err, "no secret key.default") {
 		t.Error(err)
 	}
 	mustCall(t, h, "PUT", path, value, nil)
-	mustCall(t, h, "POST", service+"api", uses, nil)
+	mustCall(t, h, "POST", service+"api.default", uses, nil)
 
 	// Another tenant's secret is another one.
 	mustCall(t, h, "POST", "/v1/tenants/acme", nil, nil)
@@ -350,13 +350,13 @@ func TestSecrets(t *testing.T) {
 
 	var got []api.Secret
 	mustCall(t, h, "GET", "/v1/secrets", nil, &got)
-	if len(got) != 2 || got[0].Name != "key.acme" || got[0].Services != nil || got[1].Name != "key" || !slices.Equal(got[1].Services, []string{"api"}) {
+	if len(got) != 2 || got[0].Name != "key.acme" || got[0].Services != nil || got[1].Name != "key.default" || !slices.Equal(got[1].Services, []string{"api.default"}) {
 		t.Errorf("list: %+v", got)
 	}
 
 	f := fakeSystemctl(s)
 	mustCall(t, h, "PUT", path, value, nil)
-	if want := []string{"try-restart cradle-service@api.service"}; !slices.Equal(f.calls, want) {
+	if want := []string{"try-restart cradle-service@api.default.service"}; !slices.Equal(f.calls, want) {
 		t.Errorf("systemctl %q, want %q", f.calls, want)
 	}
 	f.fail = "try-restart"
@@ -364,10 +364,10 @@ func TestSecrets(t *testing.T) {
 		t.Error(err)
 	}
 
-	if err := refused(t, s, "DELETE", path, nil); !strings.Contains(err, "used by service api") {
+	if err := refused(t, s, "DELETE", path, nil); !strings.Contains(err, "used by service api.default") {
 		t.Error(err)
 	}
-	mustCall(t, h, "DELETE", service+"api", nil, nil)
+	mustCall(t, h, "DELETE", service+"api.default", nil, nil)
 	mustCall(t, h, "DELETE", path, nil, nil)
 }
 
@@ -380,11 +380,11 @@ func TestUnreachable(t *testing.T) {
 		in           any
 		want         map[string][]string
 	}{
-		{"POST", "service/api", []api.Setting{{Key: "Type", Value: "echo"}}, map[string][]string{"api": hosts}},
-		{"PUT", "network/dev/routes", api.Attach{Service: "api"}, map[string][]string{"api": hosts}},
-		{"PATCH", "box/a", api.Patch{"CPU": {"2"}}, nil},
-		{"PUT", "service/api/routes", api.Attach{Service: "direct"}, nil},
-		{"DELETE", "service/api/routes?service=direct", nil, map[string][]string{"api": hosts}},
+		{"POST", "service/api.default", []api.Setting{{Key: "Type", Value: "echo"}}, map[string][]string{"api.default": hosts}},
+		{"PUT", "network/dev.default/routes", api.Attach{Service: "api"}, map[string][]string{"api.default": hosts}},
+		{"PATCH", "box/a.default", api.Patch{"CPU": {"2"}}, nil},
+		{"PUT", "service/api.default/routes", api.Attach{Service: "direct"}, nil},
+		{"DELETE", "service/api.default/routes?service=direct", nil, map[string][]string{"api.default": hosts}},
 	} {
 		var got api.Changed
 		mustCall(t, handler(s), c.method, "/v1/objects/"+c.path, c.in, &got)
@@ -393,7 +393,7 @@ func TestUnreachable(t *testing.T) {
 		}
 	}
 	var o api.Object
-	mustCall(t, handler(s), "GET", "/v1/objects/service/api", nil, &o)
+	mustCall(t, handler(s), "GET", "/v1/objects/service/api.default", nil, &o)
 	if !slices.Equal(o.Unreachable, hosts) {
 		t.Errorf("show: got %v, want %v", o.Unreachable, hosts)
 	}
@@ -402,19 +402,19 @@ func TestUnreachable(t *testing.T) {
 // A change lists the running boxes that it doesn't reach.
 func TestRestartNeeded(t *testing.T) {
 	s := testServer(t)
-	add(t, s, conf.KindNetwork, "lab")
-	s.Boxes.Report("a", api.State{Phase: api.Running})
+	add(t, s, conf.KindNetwork, "lab.default")
+	s.Boxes.Report("a.default", api.State{Phase: api.Running})
 	for _, c := range []struct {
 		path  string
 		patch api.Patch
 		want  []string
 	}{
-		{"box/a", api.Patch{"Autostart": {"yes"}, "MemoryMin": {"512M"}}, nil},
-		{"box/a", api.Patch{"CPU": {"2"}}, []string{"a"}},
-		{"box/b", api.Patch{"CPU": {"2"}}, nil},
-		{"network/lab", api.Patch{"Route": {"default service:direct"}}, nil},
-		{"network/dev", api.Patch{"Route": {"default service:direct"}}, []string{"a"}},
-		{"network/dev", api.Patch{"Route": {"default service:direct", "a.com service:direct"}}, nil},
+		{"box/a.default", api.Patch{"Autostart": {"yes"}, "MemoryMin": {"512M"}}, nil},
+		{"box/a.default", api.Patch{"CPU": {"2"}}, []string{"a.default"}},
+		{"box/b.default", api.Patch{"CPU": {"2"}}, nil},
+		{"network/lab.default", api.Patch{"Route": {"default service:direct"}}, nil},
+		{"network/dev.default", api.Patch{"Route": {"default service:direct"}}, []string{"a.default"}},
+		{"network/dev.default", api.Patch{"Route": {"default service:direct", "a.com service:direct"}}, nil},
 	} {
 		var ch api.Changed
 		mustCall(t, handler(s), "PATCH", "/v1/objects/"+c.path, c.patch, &ch)
@@ -439,14 +439,14 @@ func TestDefaultImage(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			s := testServer(t)
 			if c.disk {
-				writeImageRecord(t, s, "c", box.Record{Name: "c", Image: "old"})
+				writeImageRecord(t, s, "c.default", box.Record{Name: "c.default", Image: "old"})
 			}
-			mustCall(t, handler(s), "POST", "/v1/objects/box/c", append(c.settings, api.Setting{Key: "Network", Value: "dev"}), nil)
+			mustCall(t, handler(s), "POST", "/v1/objects/box/c.default", append(c.settings, api.Setting{Key: "Network", Value: "dev"}), nil)
 			st, err := s.Objects.Load()
 			if err != nil {
 				t.Fatal(err)
 			}
-			o, err := st.Object(conf.KindBox, "c")
+			o, err := st.Object(conf.KindBox, "c.default")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -486,25 +486,25 @@ func TestRemoveBox(t *testing.T) {
 		return len(ts), len(cs)
 	}
 
-	setUp("a")
-	setUp("b")
-	mustCall(t, h, "DELETE", "/v1/objects/box/b", nil, nil)
-	if len(exposed(t, s, "b")) > 0 {
+	setUp("a.default")
+	setUp("b.default")
+	mustCall(t, h, "DELETE", "/v1/objects/box/b.default", nil, nil)
+	if len(exposed(t, s, "b.default")) > 0 {
 		t.Error("b is still exposed")
 	}
 	if toks, creds := left(); toks != 2 || creds != 2 {
 		t.Errorf("without purge: %d tokens, %d credentials", toks, creds)
 	}
 
-	mustCall(t, h, "DELETE", "/v1/objects/box/a?purge=yes", nil, nil)
+	mustCall(t, h, "DELETE", "/v1/objects/box/a.default?purge=yes", nil, nil)
 	if toks, creds := left(); toks != 1 || creds != 1 {
 		t.Errorf("after purge: %d tokens, %d credentials", toks, creds)
 	}
-	if _, ok, _ := credentials(s).For("default", "a", "ssh"); ok {
+	if _, ok, _ := credentials(s).For("default", "a.default", "ssh"); ok {
 		t.Error("a's credential is left")
 	}
 	calls, _ := os.ReadFile(log)
-	if strings.Contains(string(calls), "destroy -r tank/boxes/b") || !strings.Contains(string(calls), "destroy -r tank/boxes/a\n") {
+	if strings.Contains(string(calls), "destroy -r tank/boxes/b.default") || !strings.Contains(string(calls), "destroy -r tank/boxes/a.default\n") {
 		t.Errorf("zfs calls:\n%s", calls)
 	}
 }
@@ -546,8 +546,8 @@ func TestUnitConfig(t *testing.T) {
 	}
 	t.Cleanup(func() { st.Close() })
 	if _, err := st.Change(func(string, string) bool { return false }, core.Change{Put: []conf.Object{
-		{Kind: conf.KindNetwork, Name: "dev"},
-		{Kind: conf.KindBox, Name: "a", Settings: []conf.Setting{{Key: "Network", Value: "dev"}}},
+		{Kind: conf.KindNetwork, Name: "dev.default"},
+		{Kind: conf.KindBox, Name: "a.default", Settings: []conf.Setting{{Key: "Network", Value: "dev"}}},
 	}}); err != nil {
 		t.Fatal(err)
 	}
@@ -557,17 +557,17 @@ func TestUnitConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := db.Exec(`INSERT INTO objects (kind, name, tenant) VALUES ('service', 'api', 'default')`); err != nil {
+	if _, err := db.Exec(`INSERT INTO objects (kind, name, tenant) VALUES ('service', 'api.default', 'default')`); err != nil {
 		t.Fatal(err)
 	}
 	s := &Server{Objects: &objects.Objects{State: st}}
 	var c conf.Config
-	mustCall(t, handler(s), "GET", "/v1/units/box/a", nil, &c)
-	if b := c.Boxes["a"]; b == nil || !b.Address.IsValid() || c.Networks["dev"] == nil {
+	mustCall(t, handler(s), "GET", "/v1/units/box/a.default", nil, &c)
+	if b := c.Boxes["a.default"]; b == nil || !b.Address.IsValid() || c.Networks["dev.default"] == nil {
 		t.Errorf("got %+v", c)
 	}
 	for _, kind := range []string{"netns", "attach", "service"} {
-		if got := refused(t, s, "GET", "/v1/units/"+kind+"/api", nil); got != "service api: needs Type= or Unit=" {
+		if got := refused(t, s, "GET", "/v1/units/"+kind+"/api.default", nil); got != "service api.default: needs Type= or Unit=" {
 			t.Errorf("%s: %q", kind, got)
 		}
 	}
@@ -575,29 +575,29 @@ func TestUnitConfig(t *testing.T) {
 
 // A service runs again after a change that stopped it, and failed, is reverted.
 func TestRevertService(t *testing.T) {
-	const path = "/v1/objects/service/api"
+	const path = "/v1/objects/service/api.default"
 	s := testServer(t)
-	add(t, s, conf.KindService, "api", "Type=echo")
-	mustCall(t, handler(s), "PUT", "/v1/objects/network/dev/routes", api.Attach{Service: "api"}, nil)
-	started(t, s, "network/dev", "router/default", "netns/api", "attach/api")
+	add(t, s, conf.KindService, "api.default", "Type=echo")
+	mustCall(t, handler(s), "PUT", "/v1/objects/network/dev.default/routes", api.Attach{Service: "api"}, nil)
+	started(t, s, "network/dev.default", "router/default", "netns/api.default", "attach/api.default")
 	f := fakeSystemctl(s)
-	f.fail = "start cradle-attach@api.service"
+	f.fail = "start cradle-attach@api.default.service"
 	revert := api.Patch{"Type": {"echo"}, "Unit": nil}
 	refused(t, s, "PATCH", path, api.Patch{"Type": nil, "Unit": {"typo.service"}})
 	f.fail, f.calls = "", nil
 	mustCall(t, handler(s), "PATCH", path, revert, nil)
-	want := []string{"stop typo.service", "daemon-reload", "restart cradle-netns@api.service", "start cradle-attach@api.service"}
+	want := []string{"stop typo.service", "daemon-reload", "restart cradle-netns@api.default.service", "start cradle-attach@api.default.service"}
 	if !slices.Equal(f.calls, want) {
 		t.Errorf("systemctl %q, want %q", f.calls, want)
 	}
 
 	// The revert fails too.
-	f.fail = "start cradle-attach@api.service"
+	f.fail = "start cradle-attach@api.default.service"
 	refused(t, s, "PATCH", path, api.Patch{"Type": nil, "Unit": {"typo.service"}})
 	refused(t, s, "PATCH", path, revert)
 	f.fail, f.calls = "", nil
-	mustCall(t, handler(s), "PATCH", "/v1/objects/box/a", api.Patch{"CPU": {"2"}}, nil)
-	want = []string{"restart cradle-netns@api.service", "start cradle-attach@api.service"}
+	mustCall(t, handler(s), "PATCH", "/v1/objects/box/a.default", api.Patch{"CPU": {"2"}}, nil)
+	want = []string{"restart cradle-netns@api.default.service", "start cradle-attach@api.default.service"}
 	if !slices.Equal(f.calls, want) {
 		t.Errorf("after a failed revert: systemctl %q, want %q", f.calls, want)
 	}
@@ -605,20 +605,20 @@ func TestRevertService(t *testing.T) {
 
 // A failed restart leaves cradle-attach@ stopped.
 func TestRevertAttach(t *testing.T) {
-	const routes = "/v1/objects/network/dev/routes"
+	const routes = "/v1/objects/network/dev.default/routes"
 	s := testServer(t)
-	add(t, s, conf.KindService, "api", "Type=echo")
+	add(t, s, conf.KindService, "api.default", "Type=echo")
 	mustCall(t, handler(s), "PUT", routes, api.Attach{Service: "api"}, nil)
-	started(t, s, "network/dev", "router/default", "netns/api", "attach/api")
+	started(t, s, "network/dev.default", "router/default", "netns/api.default", "attach/api.default")
 	f := fakeSystemctl(s)
-	f.fail = "restart cradle-attach@api.service"
+	f.fail = "restart cradle-attach@api.default.service"
 	refused(t, s, "PUT", routes, api.Attach{Service: "api", Names: []string{"a.com"}})
-	if err := os.Remove(filepath.Join(s.Run.Dir, "api.attach.json")); err != nil {
+	if err := os.Remove(filepath.Join(s.Run.Dir, "api.default.attach.json")); err != nil {
 		t.Fatal(err)
 	}
 	f.fail, f.calls = "", nil
 	mustCall(t, handler(s), "DELETE", routes+"?service=api&name=a.com", nil, nil)
-	if want := "start cradle-attach@api.service"; !slices.Contains(f.calls, want) {
+	if want := "start cradle-attach@api.default.service"; !slices.Contains(f.calls, want) {
 		t.Errorf("systemctl %q, want %q", f.calls, want)
 	}
 }
@@ -626,13 +626,13 @@ func TestRevertAttach(t *testing.T) {
 // What a change fails to update follows with the next one, whatever that
 // changes. Services that no change touched, such as api, stay as they are.
 func TestApplyBehind(t *testing.T) {
-	const routes = "/v1/objects/network/dev/routes"
+	const routes = "/v1/objects/network/dev.default/routes"
 	for _, fail := range []string{"daemon-reload", "reload cradle-router"} {
 		s := testServer(t)
 		mustCall(t, handler(s), "PUT", routes, api.Attach{Service: "direct"}, nil)
-		add(t, s, conf.KindService, "api", "Type=echo")
+		add(t, s, conf.KindService, "api.default", "Type=echo")
 		mustCall(t, handler(s), "PUT", routes, api.Attach{Service: "api"}, nil)
-		started(t, s, "network/dev", "router/default")
+		started(t, s, "network/dev.default", "router/default")
 		f := fakeSystemctl(s)
 		f.fail = fail
 		s.Objects.Sync() // if daemon-reload fails, it stays due
@@ -641,7 +641,7 @@ func TestApplyBehind(t *testing.T) {
 		}
 		f.fail, f.calls = "", nil
 		for range 2 {
-			mustCall(t, handler(s), "PATCH", "/v1/objects/box/a", api.Patch{"CPU": {"2"}}, nil)
+			mustCall(t, handler(s), "PATCH", "/v1/objects/box/a.default", api.Patch{"CPU": {"2"}}, nil)
 		}
 		calls := slices.DeleteFunc(f.calls, func(c string) bool { return c == "daemon-reload" })
 		if want := []string{"reload cradle-router@default.service"}; !slices.Equal(calls, want) {

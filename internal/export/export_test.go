@@ -42,7 +42,7 @@ list)
 	case "$*,$last" in
 	*-r*,*/root) printf '%s\tvolume\n' "$last" ;;
 	*-r*) printf '%s\tfilesystem\n' "$last" ;;
-	*,*/root* | *,*/boxes/a) echo "$last" ;;
+	*,*/root* | *,*/boxes/a.default) echo "$last" ;;
 	*) echo "dataset does not exist" >&2; exit 1 ;;
 	esac ;;
 send)
@@ -55,7 +55,8 @@ receive)
 rename)
 	from="$3"; to="$4"
 	base="` + filepath.Dir(filepath.Dir(imageRecord)) + `"
-	mv "$base/${from##*/}" "$base/${to##*/}" ;;
+	mv "$base/${from##*/}" "$base/${to##*/}"
+	mkdir -p "$(dirname "` + box.DevDir + `/$to")" && mv "` + box.DevDir + `/$from" "` + box.DevDir + `/$to" ;;
 esac
 `
 	for name, script := range map[string]string{"zfs": zfs, "mount": "#!/bin/sh\n", "umount": "#!/bin/sh\n"} {
@@ -106,7 +107,7 @@ func newDaemon(t *testing.T) *daemon {
 	New(d.objects, bx, []Part{creds}, "home").Routes(d.api, nil)
 	box := []conf.Setting{{Key: "Image", Value: "i"}, {Key: "Network", Value: "dev"}}
 	if _, err := d.objects.Apply(core.Change{Put: []conf.Object{
-		{Kind: conf.KindNetwork, Name: "dev"}, {Kind: conf.KindBox, Name: "a", Settings: box}, {Kind: conf.KindBox, Name: "b", Settings: box},
+		{Kind: conf.KindNetwork, Name: "dev.default"}, {Kind: conf.KindBox, Name: "a.default", Settings: box}, {Kind: conf.KindBox, Name: "b.default", Settings: box},
 	}}); err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +128,7 @@ func (d *daemon) has(name string) bool {
 func (d *daemon) export(query string) []byte {
 	d.t.Helper()
 	w := httptest.NewRecorder()
-	d.api.ServeHTTP(w, httptest.NewRequest("GET", "/v1/boxes/a/export"+query, nil))
+	d.api.ServeHTTP(w, httptest.NewRequest("GET", "/v1/boxes/a.default/export"+query, nil))
 	if w.Code != 200 {
 		d.t.Fatalf("export: %d %s", w.Code, w.Body)
 	}
@@ -145,40 +146,40 @@ func (d *daemon) importAs(file []byte, query string) (int, string) {
 // Names in use, missing tenants and exports without a dataset are refused.
 func TestExportImport(t *testing.T) {
 	d := newDaemon(t)
-	disk := filepath.Join(d.run.State, "disks", "a")
+	disk := filepath.Join(d.run.State, "disks", "a.default")
 	if err := os.MkdirAll(disk, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	record := filepath.Join(disk, "image.json")
-	if err := os.WriteFile(record, []byte(`{"name":"a","image":"i","machine_id":"0123456789abcdef0123456789abcdef"}`), 0o644); err != nil {
+	if err := os.WriteFile(record, []byte(`{"name":"a.default","image":"i","machine_id":"0123456789abcdef0123456789abcdef"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	log := fakeHost(t, record)
-	if _, err := d.objects.Apply(core.Change{AddRules: []core.Rule{core.Expose("public", "a", "web", 80, true)}}); err != nil {
+	if _, err := d.objects.Apply(core.Change{AddRules: []core.Rule{core.Expose("public", "a.default", "web", 80, true)}}); err != nil {
 		t.Fatal(err)
 	}
-	d.creds.Set(credential.Scope{Tenant: "default", Box: "a"}, "ssh", []byte("secret"))
-	d.creds.Set(credential.Scope{Tenant: "default", Box: "removed"}, "ssh", []byte("old"))
+	d.creds.Set(credential.Scope{Tenant: "default", Box: "a.default"}, "ssh", []byte("secret"))
+	d.creds.Set(credential.Scope{Tenant: "default", Box: "removed.default"}, "ssh", []byte("old"))
 
 	withCreds := d.export("?credentials=yes")
 	d.systemctl = nil
-	if code, body := d.importAs(withCreds, "name=c&machine_id=new"); code != 200 {
+	if code, body := d.importAs(withCreds, "name=c.default&machine_id=new"); code != 200 {
 		t.Fatalf("import: %d %s", code, body)
 	}
-	if b := d.run.Image("c"); b == nil || b.Name != "c" || b.MachineID == "" || b.MachineID == "0123456789abcdef0123456789abcdef" {
+	if b := d.run.Image("c.default"); b == nil || b.Name != "c.default" || b.MachineID == "" || b.MachineID == "0123456789abcdef0123456789abcdef" {
 		t.Errorf("image record %+v", b)
 	}
-	if !d.has("c") {
+	if !d.has("c.default") {
 		t.Error("the box isn't saved")
 	}
-	if data, _, _ := d.creds.For("default", "c", "ssh"); string(data) != "secret" {
+	if data, _, _ := d.creds.For("default", "c.default", "ssh"); string(data) != "secret" {
 		t.Errorf("credential %q", data)
 	}
 	st, err := d.objects.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := st.Exposed("c"), []core.Rule{core.Expose("public", "c", "web", 80, true)}; !slices.Equal(got, want) {
+	if got, want := st.Exposed("c.default"), []core.Rule{core.Expose("public", "c.default", "web", 80, true)}; !slices.Equal(got, want) {
 		t.Errorf("exposed %+v, want %+v", got, want)
 	}
 	if !slices.Equal(d.systemctl, []string{"daemon-reload"}) {
@@ -186,59 +187,59 @@ func TestExportImport(t *testing.T) {
 	}
 	calls, _ := os.ReadFile(log)
 	for _, want := range []string{
-		"snapshot -r tank/boxes/a@cradle-export-",
-		"send tank/boxes/a/root@cradle-export-",
-		"receive -u -o mountpoint=" + filepath.Join(d.run.State, "disks", "c.import-"),
-		"receive -u -o volmode=dev tank/boxes/c.import-",
+		"snapshot -r tank/boxes/a.default@cradle-export-",
+		"send tank/boxes/a.default/root@cradle-export-",
+		"receive -u -o mountpoint=" + filepath.Join(d.run.State, "disks", "c.default.import-"),
+		"receive -u -o volmode=dev tank/boxes/c.default.import-",
 		"set cradle:record=",
-		"rename -u tank/boxes/c.import-",
-		"set mountpoint=" + filepath.Join(d.run.State, "disks", "c") + " tank/boxes/c\n",
-		"destroy -r tank/boxes/a@cradle-export-",
+		"rename -u tank/boxes/c.default.import-",
+		"set mountpoint=" + filepath.Join(d.run.State, "disks", "c.default") + " tank/boxes/c.default.import-",
+		"destroy -r tank/boxes/a.default@cradle-export-",
 	} {
 		if !strings.Contains(string(calls), want) {
 			t.Errorf("zfs not called with %q:\n%s", want, calls)
 		}
 	}
 
-	if code, _ := d.importAs(d.export(""), "name=d"); code != 200 {
+	if code, _ := d.importAs(d.export(""), "name=d.default"); code != 200 {
 		t.Fatal("import without credentials failed")
 	}
-	if b := d.run.Image("d"); b == nil || b.MachineID != "0123456789abcdef0123456789abcdef" {
+	if b := d.run.Image("d.default"); b == nil || b.MachineID != "0123456789abcdef0123456789abcdef" {
 		t.Errorf("kept machine ID: %+v", b)
 	}
-	if _, ok, _ := d.creds.For("default", "d", "ssh"); ok {
+	if _, ok, _ := d.creds.For("default", "d.default", "ssh"); ok {
 		t.Error("credentials came without being asked for")
 	}
 
 	var noDataset bytes.Buffer
-	a, _ := archive.NewWriter(&noDataset, archive.Manifest{Name: "a", Snapshot: "s"})
+	a, _ := archive.NewWriter(&noDataset, archive.Manifest{Name: "a.default", Snapshot: "s"})
 	a.File("box.ini", []byte("[Box]\nImage=i\nNetwork=dev\n"))
 	a.Close()
 	for query, file := range map[string][]byte{
-		"name=b":          withCreds,                    // a box already has it
-		"":                withCreds,                    // so does a
-		"name=e.nowhere":  withCreds,                    // no such tenant
-		"name=removed":    withCreds,                    // would get old credentials
-		"name=e":          noDataset.Bytes(),            // nothing to make it of
-		"name=e&x=broken": withCreds[:len(withCreds)/2], // cut short
+		"name=b.default":          withCreds,                    // a box already has it
+		"":                        withCreds,                    // so does a
+		"name=e.nowhere":          withCreds,                    // no such tenant
+		"name=removed.default":    withCreds,                    // would get old credentials
+		"name=e.default":          noDataset.Bytes(),            // nothing to make it of
+		"name=e.default&x=broken": withCreds[:len(withCreds)/2], // cut short
 	} {
 		if code, _ := d.importAs(file, query); code == 200 {
 			t.Errorf("imported with %q", query)
 		}
 	}
-	if d.has("e") {
+	if d.has("e.default") {
 		t.Error("a failed import left its box")
 	}
-	if after, _ := os.ReadFile(log); strings.Contains(string(after), "destroy -r tank/boxes/e\n") {
+	if after, _ := os.ReadFile(log); strings.Contains(string(after), "destroy -r tank/boxes/e.default\n") {
 		t.Errorf("aborted import destroyed target dataset instead of staging dataset:\n%s", after)
 	}
 
 	// The box is saved, so its disks must stay.
 	d.broken = true
-	if code, body := d.importAs(withCreds, "name=f"); code != 500 || !strings.Contains(body, "saved, but not applied") {
+	if code, body := d.importAs(withCreds, "name=f.default"); code != 500 || !strings.Contains(body, "saved, but not applied") {
 		t.Errorf("import that wasn't applied: %d %s", code, body)
 	}
-	if data, _, _ := d.creds.For("default", "f", "ssh"); !d.has("f") || d.run.Image("f") == nil || string(data) != "secret" {
+	if data, _, _ := d.creds.For("default", "f.default", "ssh"); !d.has("f.default") || d.run.Image("f.default") == nil || string(data) != "secret" {
 		t.Errorf("import that wasn't applied left credential %q", data)
 	}
 }

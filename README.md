@@ -27,7 +27,7 @@ cradle restart web
 cradle ls                               # the context's tenant (-A: every tenant)
 cradle exec web                         # PTY shell (over vsock)
 cradle console web                      # serial console (Ctrl-] or Enter ~ . detaches)
-cradle expose web app=8000              # https://app.web.<domain> (no ports: image defaults)
+cradle expose web app=8000              # https://app.web.default.<domain> (no ports: image defaults)
 cradle expose --public web site=8788    # public port, open to anyone
 cradle token create web --note laptop   # prints secret and browser login URL
 cradle unexpose web site

@@ -19,7 +19,7 @@ import (
 	"github.com/makethisright/cradle/internal/sqlite"
 )
 
-const schemaVersion = 1
+const schemaVersion = 2
 
 const schema = `
 CREATE TABLE rules (

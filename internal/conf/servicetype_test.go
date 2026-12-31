@@ -40,7 +40,7 @@ func TestServiceType(t *testing.T) {
 		{"direct", "Type=echo,Text=hi,Kind=direct", "a direct service has no"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			o := Object{Kind: KindService, Name: "x"}
+			o := Object{Kind: KindService, Name: "x.default"}
 			for _, s := range strings.Split(c.settings, ",") {
 				k, v, _ := strings.Cut(s, "=")
 				o.Settings = append(o.Settings, Setting{k, v})
@@ -56,7 +56,7 @@ func TestServiceType(t *testing.T) {
 				t.Fatal(probs)
 			}
 			want := &Process{Program: "echo", Args: []string{"hi"}, Files: map[string]string{"-key": "/etc/key"}}
-			if got := conf.Services["x"].Process; !reflect.DeepEqual(got, want) {
+			if got := conf.Services["x.default"].Process; !reflect.DeepEqual(got, want) {
 				t.Errorf("got %+v, want %+v", got, want)
 			}
 		})
@@ -71,7 +71,7 @@ func TestSecret(t *testing.T) {
 			return Process{Files: map[string]string{"-key": s["Key"]}}, nil
 		},
 	}
-	for name, want := range map[string]string{"api": SecretsDir + "/default/key", "api.acme": SecretsDir + "/acme/key"} {
+	for name, want := range map[string]string{"api.default": SecretsDir + "/default/key", "api.acme": SecretsDir + "/acme/key"} {
 		c, probs := Build([]Object{{Kind: KindService, Name: name, Settings: []Setting{{"Type", "files"}, {"Key", "secret:key"}}}}, files)
 		if len(probs) > 0 {
 			t.Fatal(probs)
@@ -121,7 +121,7 @@ func TestExitServiceType(t *testing.T) {
 			return Process{Program: "cradle-wg", Args: []string{"up", "wg0"}, Stop: []string{"down", "wg0"}, Files: map[string]string{"config": s["ConfigFile"]}, NetAdmin: true}, nil
 		},
 	}
-	o := Object{Kind: KindService, Name: "vpn", Settings: []Setting{{"Type", "tun"}, {"ConfigFile", "secret:vpn"}, {"DNS", "10.64.0.1"}}}
+	o := Object{Kind: KindService, Name: "vpn.default", Settings: []Setting{{"Type", "tun"}, {"ConfigFile", "secret:vpn"}, {"DNS", "10.64.0.1"}}}
 	if got := o.RouteName(tun); got != DefaultRoute {
 		t.Errorf("Object.RouteName = %q, want %q", got, DefaultRoute)
 	}
@@ -129,7 +129,7 @@ func TestExitServiceType(t *testing.T) {
 	if len(probs) > 0 {
 		t.Fatal(probs)
 	}
-	s := c.Services["vpn"]
+	s := c.Services["vpn.default"]
 	if !s.IsExit() || s.Exit != "wg0" || s.DNS != "10.64.0.1" || s.RouteName() != DefaultRoute {
 		t.Errorf("service = %+v", s)
 	}

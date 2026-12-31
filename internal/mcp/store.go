@@ -19,7 +19,7 @@ import (
 type Store struct{ *sqlite.DB }
 
 // schemaVersion counts the changes of the tables.
-const schemaVersion = 1
+const schemaVersion = 2
 
 const schema = `
 CREATE TABLE requests (

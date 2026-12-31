@@ -90,9 +90,9 @@ func TestUpdate(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		return core.Change{Put: []conf.Object{{Kind: conf.KindNetwork, Name: "dev"}}}, nil
+		return core.Change{Put: []conf.Object{{Kind: conf.KindNetwork, Name: "dev.default"}}}, nil
 	})
-	if err != nil || tries != 2 || !lab(before) || after.Config.Networks["dev"] == nil {
+	if err != nil || tries != 2 || !lab(before) || after.Config.Networks["dev.default"] == nil {
 		t.Errorf("%d tries, %+v, %+v, %v", tries, before, after, err)
 	}
 }
