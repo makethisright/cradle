@@ -238,7 +238,7 @@ export function effects({ nodes, edges }, changes, { exitChanged = false } = {})
 }
 
 // fullName formats an object or secret name for tenant, matching conf.FullName.
-export const fullName = (name, tenant) => (tenant === "default" ? name : `${name}.${tenant}`);
+export const fullName = (name, tenant) => `${name}.${tenant}`;
 
 // ownName strips the tenant suffix.
 export const ownName = (full) => full.split(".")[0];

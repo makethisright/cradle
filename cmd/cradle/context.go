@@ -72,17 +72,14 @@ func checkContext(cmd *cobra.Command) error {
 // the context. An arg that is no such name goes to the daemon as it is,
 // which refuses it.
 func boxName(arg string) string {
-	name, tenant, dot := strings.Cut(arg, ".")
+	name, _, dot := strings.Cut(arg, ".")
 	if !conf.ValidName(name) {
 		return arg
 	}
-	switch {
-	case !dot:
+	if !dot {
 		if t, _, err := currentTenant(); err == nil {
 			return conf.FullName(arg, t)
 		}
-	case tenant == conf.DefaultTenant:
-		return name
 	}
 	return arg
 }
@@ -90,12 +87,12 @@ func boxName(arg string) string {
 // shortName is how the box with full name full is named in the context:
 // boxName backwards.
 func shortName(full string) string {
-	name, tenant, _ := conf.SplitName(full)
-	switch t, _, _ := currentTenant(); {
-	case tenant == t:
+	name, tenant, ok := conf.SplitName(full)
+	if !ok {
+		return full
+	}
+	if t, _, _ := currentTenant(); tenant == t {
 		return name
-	case tenant == conf.DefaultTenant:
-		return name + "." + conf.DefaultTenant
 	}
 	return full
 }

@@ -102,10 +102,10 @@ func TestReport(t *testing.T) {
 	}
 
 	r := newRouterServer(t)
-	r.answers["direct Example.com."] = "1.0.0.1"
-	r.answers["direct example.com."] = "1.0.0.1"
-	r.answers["direct sub.example.com."] = "1.0.0.2"
-	r.answers["direct ads.example.com."] = "1.0.0.3"
+	r.answers["direct.default Example.com."] = "1.0.0.1"
+	r.answers["direct.default example.com."] = "1.0.0.1"
+	r.answers["direct.default sub.example.com."] = "1.0.0.2"
+	r.answers["direct.default ads.example.com."] = "1.0.0.3"
 	var got []Lookup
 	var fail error
 	r.Resolved = func(l Lookup) error { got = append(got, l); return fail }
@@ -117,10 +117,10 @@ func TestReport(t *testing.T) {
 
 	// Route devBox's network through a portal in audit mode with explicit deny.
 	r.zone.Portals = map[string]Portal{
-		"web-egress": {
+		"web-egress.default": {
 			Index: 0,
 			Mode:  conf.Audit,
-			Exit:  "direct",
+			Exit:  "direct.default",
 			Allow: []string{"*.example.com"},
 			Deny:  []string{"ads.example.com"},
 		},
@@ -128,7 +128,7 @@ func TestReport(t *testing.T) {
 	for i := range r.zone.Clients {
 		if r.zone.Clients[i].From.Contains(devBox) {
 			r.zone.Clients[i].Default = ""
-			r.zone.Clients[i].Portal = "web-egress"
+			r.zone.Clients[i].Portal = "web-egress.default"
 		}
 	}
 	saveZone(r)
@@ -167,9 +167,9 @@ func TestReport(t *testing.T) {
 	if rcode := ask(r, devBox, "example.com."); rcode != dnsmessage.RCodeSuccess {
 		t.Errorf("audit helper failure: got %v", rcode)
 	}
-	p := r.zone.Portals["web-egress"]
+	p := r.zone.Portals["web-egress.default"]
 	p.Mode = conf.Enforce
-	r.zone.Portals["web-egress"] = p
+	r.zone.Portals["web-egress.default"] = p
 	saveZone(r)
 	// Unmatched domain is REFUSED in enforce mode.
 	if rcode := ask(r, devBox, "example.com."); rcode != dnsmessage.RCodeRefused {
@@ -183,8 +183,8 @@ func TestReport(t *testing.T) {
 	// A service bypassing portals isn't reported.
 	got = nil
 	fail = nil
-	r.answers["mullvad example.com."] = "1.0.0.1"
-	service := r.zone.Clients[slices.IndexFunc(r.zone.Clients, func(c Client) bool { return c.Default == "mullvad" })].From.Addr()
+	r.answers["mullvad.default example.com."] = "1.0.0.1"
+	service := r.zone.Clients[slices.IndexFunc(r.zone.Clients, func(c Client) bool { return c.Default == "mullvad.default" })].From.Addr()
 	if rcode := ask(r, service, "example.com."); rcode != dnsmessage.RCodeSuccess || len(got) > 0 {
 		t.Errorf("service bypass: got %v, reported %v", rcode, got)
 	}

@@ -38,9 +38,8 @@ type Grant struct {
 // Store is the database.
 type Store struct{ *sqlite.DB }
 
-// schemaVersion is counted up with every change of the schema. Databases of
-// another version aren't migrated.
-const schemaVersion = 2
+// schemaVersion is counted up with every change of the schema.
+const schemaVersion = 3
 
 // Times are unix seconds, and expires is NULL for never.
 const schema = `CREATE TABLE tokens (

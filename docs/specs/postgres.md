@@ -101,7 +101,7 @@ INSERT INTO core.tenants (name) VALUES ('default');
 
 CREATE TABLE core.objects (
 	kind   TEXT NOT NULL,
-	name   TEXT NOT NULL,  -- full name (<name> or <name>.<tenant>)
+	name   TEXT NOT NULL,  -- full name (<name>.<tenant>)
 	tenant TEXT NOT NULL REFERENCES core.tenants (name),
 	PRIMARY KEY (kind, name)
 );

@@ -54,17 +54,17 @@ func TestBuild(t *testing.T) {
 		t.Fatalf("problems: %v", errs)
 	}
 	want := &Config{
-		Networks: map[string]*Network{"dev": {Name: "dev", Routes: []Route{
-			{"nanogpt.cyac.internal", KindService, "nanogpt"}, {"github.com", KindService, "mullvad"}, {"", KindService, "direct"},
+		Networks: map[string]*Network{"dev.default": {Name: "dev.default", Routes: []Route{
+			{"nanogpt.cyac.internal", KindService, "nanogpt.default"}, {"github.com", KindService, "mullvad.default"}, {"", KindService, "direct.default"},
 		}}},
 		Services: map[string]*Service{
-			"direct":  {Name: "direct", Direct: true},
-			"nanogpt": {Name: "nanogpt", Units: []string{"nanogpt.service"}, Routes: []Route{{"", KindService, "mullvad"}}},
-			"mullvad": {Name: "mullvad", Units: []string{"mullvad@a.service"}, Exit: "wg0", DNS: "10.64.0.1", Routes: []Route{{"", KindService, "direct"}}},
+			"direct.default":  {Name: "direct.default", Direct: true},
+			"nanogpt.default": {Name: "nanogpt.default", Units: []string{"nanogpt.service"}, Routes: []Route{{"", KindService, "mullvad.default"}}},
+			"mullvad.default": {Name: "mullvad.default", Units: []string{"mullvad@a.service"}, Exit: "wg0", DNS: "10.64.0.1", Routes: []Route{{"", KindService, "direct.default"}}},
 		},
 		Portals: map[string]*Portal{},
-		Boxes: map[string]*Box{"a": {
-			Name: "a",
+		Boxes: map[string]*Box{"a.default": {
+			Name: "a.default",
 			Workload: Workload{
 				Image: "example/box",
 				Exec:  []string{"/bin/app", "--listen", ":8080", "a b"},
@@ -72,14 +72,14 @@ func TestBuild(t *testing.T) {
 				CPUs:  2, MemoryMB: 4096, DiskMB: 10240,
 			},
 			MemoryMinMB: 1024,
-			Network:     "dev",
+			Network:     "dev.default",
 			Autostart:   true,
 		}},
 	}
 	if !reflect.DeepEqual(c, want) {
 		t.Errorf("got  %+v\nwant %+v", c, want)
 	}
-	if got, want := c.NameRoutes(), []Route{{"github.com", KindService, "mullvad"}, {"nanogpt.cyac.internal", KindService, "nanogpt"}}; !slices.Equal(got, want) {
+	if got, want := c.NameRoutes(), []Route{{"github.com", KindService, "mullvad.default"}, {"nanogpt.cyac.internal", KindService, "nanogpt.default"}}; !slices.Equal(got, want) {
 		t.Errorf("NameRoutes = %v, want %v", got, want)
 	}
 }
@@ -102,7 +102,7 @@ func TestTenants(t *testing.T) {
 	if !reflect.DeepEqual(errs, want) {
 		t.Errorf("problems = %v, want %v", errs, want)
 	}
-	if got := slices.Sorted(maps.Keys(c.Boxes)); !slices.Equal(got, []string{"a", "a.acme", "x"}) {
+	if got := slices.Sorted(maps.Keys(c.Boxes)); !slices.Equal(got, []string{"a.acme", "a.default", "x.default"}) {
 		t.Errorf("boxes = %v", got)
 	}
 	if b := c.Boxes["a.acme"]; TenantOf(b.Name) != "acme" || b.Network != "dev.acme" {
@@ -116,12 +116,12 @@ func TestObjectString(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	o := Object{KindBox, "a", settings}
+	o := Object{KindBox, "a.default", settings}
 	if o.String() != bx {
 		t.Errorf("got %q, want %q", o, bx)
 	}
 	for _, value := range []string{"a\nNetwork=other", `a\`, " a"} {
-		if _, probs := Build([]Object{{KindBox, "a", []Setting{{"Env", "X=" + value}, {"WorkingDirectory", value}}}}); len(probs) != 1 || !strings.Contains(probs[0].Err.Error(), "want one line") {
+		if _, probs := Build([]Object{{KindBox, "a.default", []Setting{{"Env", "X=" + value}, {"WorkingDirectory", value}}}}); len(probs) != 1 || !strings.Contains(probs[0].Err.Error(), "want one line") {
 			t.Errorf("%q: %v", value, probs)
 		}
 	}
@@ -130,7 +130,7 @@ func TestObjectString(t *testing.T) {
 // No message has the value of an Env.
 func TestEnvInProblems(t *testing.T) {
 	for _, value := range []string{"hunter2", "=hunter2", `KEY=hunter2\`, "KEY=hunter2 ", "hunter2\nKEY=x"} {
-		_, probs := Build([]Object{{KindBox, "a", []Setting{{"Env", value}}}})
+		_, probs := Build([]Object{{KindBox, "a.default", []Setting{{"Env", value}}}})
 		if len(probs) != 1 || !strings.Contains(probs[0].Error(), "Env=") || strings.Contains(probs[0].Error(), "hunter2") {
 			t.Errorf("%q: %v", value, probs)
 		}
@@ -157,11 +157,11 @@ func TestFullName(t *testing.T) {
 		full, name, tenant string
 		ok                 bool
 	}{
-		{"web", "web", "default", true},
+		{"web.default", "web", "default", true},
 		{"web.acme", "web", "acme", true},
-		{"web.default", "web", "default", false}, // the default tenant has no suffix
+		{"web", "web", "", false},
 		{"web.acme.x", "web", "acme.x", false},
-		{"Web", "Web", "default", false},
+		{"Web.default", "Web", "default", false},
 		{".acme", "", "acme", false},
 	} {
 		name, tenant, ok := SplitName(c.full)
@@ -208,8 +208,10 @@ func TestFileErrors(t *testing.T) {
 				"dev.network": dev, "nanogpt.service": injector, "mullvad.service": tunnel, "a.box": bx,
 				tc.file: tc.content,
 			})
-			if len(errs) != 1 || !strings.Contains(errs[tc.file], tc.want) {
-				t.Errorf("problems %v, want only %s containing %q", errs, tc.file, tc.want)
+			name, kind, _ := strings.Cut(tc.file, ".")
+			key := FullName(name, DefaultTenant) + "." + kind
+			if len(errs) != 1 || !strings.Contains(errs[key], tc.want) {
+				t.Errorf("problems %v, want only %s containing %q", errs, key, tc.want)
 			}
 			if len(c.Boxes) != 1 || len(c.Networks) != 1 {
 				t.Errorf("rejected file leaked into Config: boxes=%d networks=%d", len(c.Boxes), len(c.Networks))
@@ -229,7 +231,7 @@ func TestCascade(t *testing.T) {
 		"web.network":     "[Network]\nRoute=default service:direct\n",
 		"b.box":           strings.Replace(bx, "dev", "web", 1),
 	})
-	for _, key := range []string{"nanogpt.service", "dev.network", "a.box"} {
+	for _, key := range []string{"nanogpt.default.service", "dev.default.network", "a.default.box"} {
 		if errs[key] == "" {
 			t.Errorf("%s: no problem reported", key)
 		}
@@ -237,7 +239,7 @@ func TestCascade(t *testing.T) {
 	if len(errs) != 3 {
 		t.Errorf("problems: %v", errs)
 	}
-	if c.Networks["web"] == nil || c.Boxes["b"] == nil || c.Services["direct"] == nil {
+	if c.Networks["web.default"] == nil || c.Boxes["b.default"] == nil || c.Services["direct.default"] == nil {
 		t.Errorf("unrelated objects dropped: %+v", c)
 	}
 }

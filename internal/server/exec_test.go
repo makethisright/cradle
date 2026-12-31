@@ -53,7 +53,7 @@ func TestExecDisconnectEndsHandler(t *testing.T) {
 				t.Fatal(err)
 			}
 			body, _ := json.Marshal(api.Exec{Args: tt.args, Root: true})
-			req, _ := http.NewRequest("POST", srv.URL+"/v1/boxes/a/exec", bytes.NewReader(body))
+			req, _ := http.NewRequest("POST", srv.URL+"/v1/boxes/a.default/exec", bytes.NewReader(body))
 			req.Header.Set("Connection", "Upgrade")
 			req.Header.Set("Upgrade", api.ExecUpgrade)
 			if err := req.Write(conn); err != nil {

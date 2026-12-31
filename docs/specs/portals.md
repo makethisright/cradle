@@ -201,7 +201,7 @@ Stored in SQLite via `internal/sqlite` (root, mode **0600**, single daemon write
 ```sql
 -- Current effective rules per portal, with latest decision context.
 CREATE TABLE rules (
-	portal      TEXT NOT NULL,  -- full portal name (<name> or <name>.<tenant>)
+	portal      TEXT NOT NULL,  -- full portal name (<name>.<tenant>)
 	pattern     TEXT NOT NULL,  -- exact domain or '*.example.com'
 	action      TEXT NOT NULL CHECK (action IN ('allow', 'deny')),
 	reason      TEXT NOT NULL DEFAULT '',

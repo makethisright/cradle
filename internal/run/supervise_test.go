@@ -18,7 +18,7 @@ func TestSupervisor(t *testing.T) {
 	var mu sync.Mutex
 	var got []api.State
 	r := &Runner{Dir: t.TempDir(), Report: func(kind, name string, st api.State) error {
-		if kind != conf.KindBox || name != "a" {
+		if kind != conf.KindBox || name != "a.default" {
 			t.Errorf("report for %s %s", kind, name)
 		}
 		mu.Lock()
@@ -26,9 +26,9 @@ func TestSupervisor(t *testing.T) {
 		mu.Unlock()
 		return nil
 	}}
-	sup := r.supervise(conf.KindBox, "a")
+	sup := r.supervise(conf.KindBox, "a.default")
 	sup.set(api.Starting, "")
-	if err := sup.serve(r.socket(conf.KindBox, "a")); err != nil {
+	if err := sup.serve(r.socket(conf.KindBox, "a.default")); err != nil {
 		t.Fatal(err)
 	}
 	sup.op(api.OpReseeding)
@@ -38,7 +38,7 @@ func TestSupervisor(t *testing.T) {
 	if err := r.Supervised(func(kind, name string, st api.State) { asked[kind+"/"+name] = st }); err != nil {
 		t.Fatal(err)
 	}
-	if st := asked["box/a"]; st.Phase != api.Running || st.Op != "" || st.Since.IsZero() {
+	if st := asked["box/a.default"]; st.Phase != api.Running || st.Op != "" || st.Since.IsZero() {
 		t.Errorf("asked: %+v", asked)
 	}
 
@@ -48,7 +48,7 @@ func TestSupervisor(t *testing.T) {
 	if last := got[len(got)-1]; last.Phase != api.Stopping || last.Op != api.OpCleanup || last.Error != "boom" {
 		t.Errorf("last report %+v", last)
 	}
-	if _, err := os.Stat(r.socket(conf.KindBox, "a")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(r.socket(conf.KindBox, "a.default")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("socket left behind: %v", err)
 	}
 	asked = map[string]api.State{}

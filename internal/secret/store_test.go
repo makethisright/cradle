@@ -31,7 +31,7 @@ func TestStore(t *testing.T) {
 			t.Errorf("took %d bytes", len(value))
 		}
 	}
-	if err := s.Set("web", []byte("default")); err != nil {
+	if err := s.Set("web.default", []byte("default")); err != nil {
 		t.Fatal(err)
 	}
 	os.WriteFile(filepath.Join(s.Dir, "acme", "api.new"), nil, 0o600) // of an interrupted Set

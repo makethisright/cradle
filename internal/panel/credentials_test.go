@@ -28,9 +28,9 @@ func TestCredentials(t *testing.T) {
 		{"", `{"tenant":"default","name":"key","value":"hunter2"}`, 200, "key@ | tenant -"},
 		{"", `{"tenant":"default","name":"key","value":"hunter2"}`, 400, "key@ | tenant -"}, // there is one
 		{"", `{"tenant":"default","name":"key","value":"hunter2\n","replace":true}`, 200, "key@ | tenant -"},
-		{"", `{"tenant":"default","box":"web","name":"key","value":"hunter2"}`, 200, "key@ key@web | box -"},
-		{"/remove", `{"tenant":"default","name":"key"}`, 200, "key@web | box -"},
-		{"/remove", `{"tenant":"default","box":"web","name":"other"}`, 400, "key@web | box -"},
+		{"", `{"tenant":"default","box":"web","name":"key","value":"hunter2"}`, 200, "key@ key@web.default | box -"},
+		{"/remove", `{"tenant":"default","name":"key"}`, 200, "key@web.default | box -"},
+		{"/remove", `{"tenant":"default","box":"web","name":"other"}`, 400, "key@web.default | box -"},
 		{"/remove", `{"tenant":"default","box":"web","name":"key"}`, 200, "| - -"},
 		{"", `{"tenant":"default","box":"nope","name":"key","value":"hunter2"}`, 400, "| - -"},
 		{"", `{"tenant":"default","box":"other.acme","name":"key","value":"hunter2"}`, 400, "| - -"},
@@ -47,7 +47,7 @@ func TestCredentials(t *testing.T) {
 			got = append(got, cred.Name+"@"+cred.Box)
 		}
 		got = append(got, "|")
-		i := slices.IndexFunc(g.Nodes, func(n *Node) bool { return n.ID == "box:web" })
+		i := slices.IndexFunc(g.Nodes, func(n *Node) bool { return n.ID == "box:web.default" })
 		for _, slot := range g.Nodes[i].Credentials {
 			if slot.From == "" {
 				slot.From = "-"
@@ -65,9 +65,9 @@ func TestCredentials(t *testing.T) {
 	}
 
 	// Those of a box without a disk are unknown, and left out.
-	must(objs.Apply(core.Change{Put: []conf.Object{{Kind: conf.KindBox, Name: "new", Settings: []conf.Setting{{Key: "Image", Value: "i"}, {Key: "Network", Value: "dev"}}}}}))
+	must(objs.Apply(core.Change{Put: []conf.Object{{Kind: conf.KindBox, Name: "new.default", Settings: []conf.Setting{{Key: "Image", Value: "i"}, {Key: "Network", Value: "dev"}}}}}))
 	for _, n := range graphOf(t, h, "default").Nodes {
-		if want := map[string][]api.CredentialSlot{"box:web": {{Name: "key", About: "<i>a key</i>"}, {Name: "other"}}}[n.ID]; !slices.Equal(n.Credentials, want) || (n.Credentials == nil) != (want == nil) {
+		if want := map[string][]api.CredentialSlot{"box:web.default": {{Name: "key", About: "<i>a key</i>"}, {Name: "other"}}}[n.ID]; !slices.Equal(n.Credentials, want) || (n.Credentials == nil) != (want == nil) {
 			t.Errorf("%s: %v", n.ID, n.Credentials)
 		}
 	}
@@ -77,7 +77,7 @@ func TestCredentials(t *testing.T) {
 	if w := post(h, "/credentials", `{"tenant":"default","box":"web","name":"key","value":"secret"}`); w.Code != 200 {
 		t.Fatalf("set: %d %s", w.Code, w.Body)
 	}
-	must(objs.Apply(core.Change{Remove: []conf.Key{{Kind: conf.KindBox, Name: "web"}}}))
+	must(objs.Apply(core.Change{Remove: []conf.Key{{Kind: conf.KindBox, Name: "web.default"}}}))
 	if w := post(h, "/credentials/remove", `{"tenant":"default","box":"web","name":"key"}`); w.Code != 200 {
 		t.Fatalf("remove orphan: %d %s", w.Code, w.Body)
 	}

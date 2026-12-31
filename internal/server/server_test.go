@@ -69,9 +69,9 @@ func testServer(t *testing.T) *Server {
 	}
 	s.Plugins = []core.Plugin{credential.New(credentials(s), objs, bx), secret.New(secrets(s), objs, objs), px}
 	fakeSystemctl(s)
-	add(t, s, conf.KindNetwork, "dev")
-	add(t, s, conf.KindBox, "a", "Image=i", "Network=dev")
-	add(t, s, conf.KindBox, "b", "Image=i", "Network=dev")
+	add(t, s, conf.KindNetwork, "dev.default")
+	add(t, s, conf.KindBox, "a.default", "Image=i", "Network=dev")
+	add(t, s, conf.KindBox, "b.default", "Image=i", "Network=dev")
 	return s
 }
 
@@ -194,9 +194,9 @@ func TestListTenant(t *testing.T) {
 	s := testServer(t)
 	addAcme(t, s)
 	for q, want := range map[string][]string{
-		"":                {"a", "a.acme", "b"},
+		"":                {"a.acme", "a.default", "b.default"},
 		"?tenant=acme":    {"a.acme"},
-		"?tenant=default": {"a", "b"},
+		"?tenant=default": {"a.default", "b.default"},
 		"?tenant=none":    nil,
 	} {
 		var boxes []api.Box
@@ -228,21 +228,21 @@ func TestCredentialSlots(t *testing.T) {
 	s := testServer(t)
 	h := handler(s)
 	var slots []api.CredentialSlot
-	if code := call(t, h, "GET", "/v1/boxes/a/credentials", nil, &slots); code == 200 {
+	if code := call(t, h, "GET", "/v1/boxes/a.default/credentials", nil, &slots); code == 200 {
 		t.Error("listed the slots of a box that was never seeded")
 	}
-	writeImageRecord(t, s, "a", box.Record{Name: "a", Defaults: box.Defaults{
+	writeImageRecord(t, s, "a.default", box.Record{Name: "a.default", Defaults: box.Defaults{
 		Credentials:     []string{"key", "ssh", "token"},
 		CredentialAbout: map[string]string{"token": "joins the tailnet"},
 	}})
 	credentials(s).Set(credential.Scope{Tenant: "default"}, "key", []byte("all"))
-	credentials(s).Set(credential.Scope{Tenant: "default", Box: "a"}, "ssh", []byte("a"))
-	mustCall(t, h, "GET", "/v1/boxes/a/credentials", nil, &slots)
+	credentials(s).Set(credential.Scope{Tenant: "default", Box: "a.default"}, "ssh", []byte("a"))
+	mustCall(t, h, "GET", "/v1/boxes/a.default/credentials", nil, &slots)
 	want := []api.CredentialSlot{{Name: "key", From: "tenant"}, {Name: "ssh", From: "box"}, {Name: "token", About: "joins the tailnet"}}
 	if !slices.Equal(slots, want) {
 		t.Errorf("got %+v, want %+v", slots, want)
 	}
-	if code := call(t, h, "GET", "/v1/boxes/nope/credentials", nil, nil); code == 200 {
+	if code := call(t, h, "GET", "/v1/boxes/nope.default/credentials", nil, nil); code == 200 {
 		t.Error("listed a box that doesn't exist")
 	}
 }

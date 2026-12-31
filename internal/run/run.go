@@ -251,7 +251,9 @@ func (r *Runner) StopUnit(kind, name string) error {
 // then drops the record. Without a record there is nothing to do. For a
 // box it first removes its run dir (see cleanup).
 func (r *Runner) Stop(kind, name string) error {
-	if !conf.ValidFullName(name) {
+	// KindRouter uses a bare tenant name; bare object names are also accepted
+	// so systemd can cleanly stop legacy pre-migration units on upgrade.
+	if !conf.ValidFullName(name) && !conf.ValidName(name) {
 		return fmt.Errorf("invalid name %q", name)
 	}
 	var cleanupErr error

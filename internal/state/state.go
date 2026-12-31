@@ -62,7 +62,7 @@ INSERT INTO tenants VALUES ('` + conf.DefaultTenant + `');
 `
 
 // schemaVersion counts the changes of the tables.
-const schemaVersion = 3
+const schemaVersion = 4
 
 // Open opens the database at path, or makes it. types are those that a service
 // can have.

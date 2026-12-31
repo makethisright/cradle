@@ -25,8 +25,8 @@ func routesRunner(t *testing.T) (*Runner, *fake) {
 func TestStartRoutes(t *testing.T) {
 	for _, tt := range []struct{ kind, name, first, down string }{
 		{"router", "default", "ip netns add cradle-rt-default", "ip netns del cradle-rt-default"},
-		{"netns", "api", "ip netns add cradle-svc-api", "ip netns del cradle-svc-api"},
-		{"attach", "api", "ip -n cradle-rt-default route", "ip -n cradle-rt-default route del"},
+		{"netns", "api.default", "ip netns add cradle-svc-api.default", "ip netns del cradle-svc-api.default"},
+		{"attach", "api.default", "ip -n cradle-rt-default route", "ip -n cradle-rt-default route del"},
 	} {
 		t.Run(tt.kind, func(t *testing.T) {
 			r, f := routesRunner(t)
@@ -50,8 +50,8 @@ func TestStartRoutes(t *testing.T) {
 func TestStartRoutesRefuses(t *testing.T) {
 	for _, tt := range []struct{ kind, name, want string }{
 		{"router", "other", "no router other"},
-		{"netns", "direct", "no netns direct"},
-		{"attach", "direct", "no attach direct"},
+		{"netns", "direct.default", "no netns direct.default"},
+		{"attach", "direct.default", "no attach direct.default"},
 	} {
 		r, f := routesRunner(t)
 		err := r.Start(context.Background(), tt.kind, tt.name)
@@ -64,10 +64,10 @@ func TestStartRoutesRefuses(t *testing.T) {
 // The unit's drop-in mounts the resolv.conf, so it exists once cradle-netns@ is up.
 func TestNetnsWritesResolvConf(t *testing.T) {
 	r, _ := routesRunner(t)
-	if err := r.Start(context.Background(), "netns", "api"); err != nil {
+	if err := r.Start(context.Background(), "netns", "api.default"); err != nil {
 		t.Fatal(err)
 	}
-	b, err := os.ReadFile(dns.ResolvConf(r.DNS, "api"))
+	b, err := os.ReadFile(dns.ResolvConf(r.DNS, "api.default"))
 	if err != nil || !strings.HasPrefix(string(b), "nameserver 10.") {
 		t.Errorf("resolv.conf %q, %v", b, err)
 	}
@@ -79,7 +79,7 @@ func TestInUse(t *testing.T) {
 	r, _ := routesRunner(t)
 	check := func(want bool) {
 		t.Helper()
-		for _, owner := range [][2]string{{"network", "old"}, {"service", "another"}, {"vip", "api/api.cyac.internal"}} {
+		for _, owner := range [][2]string{{"network", "old.default"}, {"service", "another.default"}, {"vip", "api.default/api.cyac.internal"}} {
 			if got := r.InUse(owner[0], owner[1]); got != want {
 				t.Errorf("%s in use: %v, want %v", owner, got, want)
 			}
@@ -90,7 +90,7 @@ func TestInUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(true)
-	if r.InUse("box", "a") || r.InUse("network", "old.acme") {
+	if r.InUse("box", "a.default") || r.InUse("network", "old.acme") {
 		t.Error("a box, or another tenant's network, is in use")
 	}
 	if err := r.Stop("router", "default"); err != nil {

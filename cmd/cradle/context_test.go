@@ -11,12 +11,12 @@ import (
 func TestBoxName(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	for _, tc := range []struct{ tenant, arg, full, short string }{
-		{"", "web", "web", "web"},
+		{"", "web", "web.default", "web"},
 		{"", "web.acme", "web.acme", "web.acme"},
-		{"", "web.default", "web", "web"},
+		{"", "web.default", "web.default", "web"},
 		{"acme", "web", "web.acme", "web"},
 		{"acme", "web.acme", "web.acme", "web"},
-		{"acme", "web.default", "web", "web.default"},
+		{"acme", "web.default", "web.default", "web.default"},
 		{"acme", "web.other", "web.other", "web.other"},
 		{"acme", ".default", ".default", ".default"},
 	} {

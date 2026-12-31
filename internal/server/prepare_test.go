@@ -21,10 +21,10 @@ func prepareAs(s *Server, uid uint32, name string) *httptest.ResponseRecorder {
 
 func TestPrepareRefuses(t *testing.T) {
 	s := testServer(t)
-	if w := prepareAs(s, 1000, "a"); w.Code != http.StatusForbidden {
+	if w := prepareAs(s, 1000, "a.default"); w.Code != http.StatusForbidden {
 		t.Errorf("not root: %d %s", w.Code, w.Body)
 	}
-	if w := prepareAs(s, 0, "nope"); w.Code/100 != 4 {
+	if w := prepareAs(s, 0, "nope.default"); w.Code/100 != 4 {
 		t.Errorf("no such box: %d %s", w.Code, w.Body)
 	}
 }
@@ -32,7 +32,7 @@ func TestPrepareRefuses(t *testing.T) {
 // Once the answer began, an error is its last line.
 func TestPrepareError(t *testing.T) {
 	s := startFakeBox(t, &killFakeRuntime{running: true})
-	w := prepareAs(s, 0, "a")
+	w := prepareAs(s, 0, "a.default")
 	var last api.Prepare
 	for dec := json.NewDecoder(w.Body); dec.More(); {
 		last = api.Prepare{}
@@ -54,5 +54,5 @@ func TestPrepareClosing(t *testing.T) {
 			t.Errorf("recovered %v, want %v", got, http.ErrAbortHandler)
 		}
 	}()
-	prepareAs(s, 0, "a")
+	prepareAs(s, 0, "a.default")
 }

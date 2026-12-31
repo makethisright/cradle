@@ -78,12 +78,12 @@ func TestApproveInBrowser(t *testing.T) {
 	}, objs, fw, bx, must(grants.Open(filepath.Join(dir, "tokens.db")))))
 	requests := mcp.New(must(mcp.OpenStore(filepath.Join(dir, "requests.db"))), objs, fw, bx, px)
 	must(objs.Apply(core.Change{Put: []conf.Object{
-		{Kind: conf.KindNetwork, Name: "dev", Settings: []conf.Setting{{Key: "Route", Value: "known.com service:direct"}}},
-		{Kind: conf.KindBox, Name: "a", Settings: []conf.Setting{{Key: "Image", Value: "i"}, {Key: "Network", Value: "dev"}}},
+		{Kind: conf.KindNetwork, Name: "dev.default", Settings: []conf.Setting{{Key: "Route", Value: "known.com service:direct"}}},
+		{Kind: conf.KindBox, Name: "a.default", Settings: []conf.Setting{{Key: "Image", Value: "i"}, {Key: "Network", Value: "dev"}}},
 	}}))
 	routes := func() []string {
 		var out []string
-		for _, r := range must(objs.Load()).Config.Networks["dev"].Routes {
+		for _, r := range must(objs.Load()).Config.Networks["dev.default"].Routes {
 			out = append(out, r.Name)
 		}
 		return out
@@ -167,7 +167,7 @@ func TestApproveInBrowser(t *testing.T) {
 	if got := routes(); request.Status != api.Approved || request.By != "token:1" || !slices.Equal(got, []string{"known.com", "new.com"}) {
 		t.Errorf("%+v, routes %q", request, got)
 	}
-	if w := open("POST", request.URL, "do=revoke&network=dev&service=direct&name=new.com"); w.Code != http.StatusSeeOther || len(routes()) != 1 {
+	if w := open("POST", request.URL, "do=revoke&network=dev.default&service=direct.default&name=new.com"); w.Code != http.StatusSeeOther || len(routes()) != 1 {
 		t.Errorf("revoke: %d %s", w.Code, w.Body)
 	}
 
@@ -181,7 +181,7 @@ func TestApproveInBrowser(t *testing.T) {
 	if to := w.Header().Get("Location"); to != panel.Path || open("GET", page, "").Code != 200 || open("GET", page+"/graph", "").Code != 200 {
 		t.Errorf("the admin gets to %q", to)
 	}
-	const change = `{"from":"network:dev","changes":[{"name":"panel.com","to":"direct"}]}`
+	const change = `{"from":"network:dev.default","changes":[{"name":"panel.com","to":"direct"}]}`
 	from = "same-site" // a box's page
 	if w := open("POST", page+"/routes", change); w.Code != http.StatusForbidden || len(routes()) != 1 {
 		t.Errorf("a box's page changes routes: %d %s", w.Code, w.Body)

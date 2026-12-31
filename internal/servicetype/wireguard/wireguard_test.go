@@ -10,13 +10,13 @@ import (
 )
 
 func build(settings ...string) (*conf.Service, []conf.Problem) {
-	o := conf.Object{Kind: conf.KindService, Name: "vpn", Settings: []conf.Setting{{Key: "Type", Value: "wireguard"}}}
+	o := conf.Object{Kind: conf.KindService, Name: "vpn.default", Settings: []conf.Setting{{Key: "Type", Value: "wireguard"}}}
 	for _, s := range settings {
 		k, v, _ := strings.Cut(s, "=")
 		o.Settings = append(o.Settings, conf.Setting{Key: k, Value: v})
 	}
 	c, probs := conf.Build([]conf.Object{o}, wireguard.Type)
-	return c.Services["vpn"], probs
+	return c.Services["vpn.default"], probs
 }
 
 func TestProcess(t *testing.T) {
