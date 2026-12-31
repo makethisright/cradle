@@ -8,12 +8,13 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/makethisright/cradle/internal/conf"
+	"github.com/makethisright/cradle/internal/servicetype/github"
 	"github.com/makethisright/cradle/internal/servicetype/inject"
 	"github.com/makethisright/cradle/internal/servicetype/wireguard"
 )
 
 // serviceTypes are what cradle service new --type can make.
-var serviceTypes = []conf.ServiceType{inject.Type, wireguard.Type}
+var serviceTypes = []conf.ServiceType{inject.Type, wireguard.Type, github.Type}
 
 // typeSettings are the flags for Type= and the settings of types. Types can
 // share a key if it is a file for all of them, or for none.
