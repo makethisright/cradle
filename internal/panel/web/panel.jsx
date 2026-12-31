@@ -668,8 +668,8 @@ function PortalPolicy({ node }) {
   const filteredRules = (action) => data.rules.filter((r) => r.action === action && (!search.trim() || r.pattern.includes(search.trim().toLowerCase())));
 
   return (
-    <section className="section">
-      <h3>Portal policy</h3>
+    <section className="details__section portal-policy">
+      <h3 className="cy-mark">Portal policy</h3>
       <div className="actions">
         <Button size="s" variant={mode === "audit" ? "primary" : "secondary"} disabled={busy || mode === "audit"} onClick={() => switchMode("audit")}>
           Audit (permissive)
@@ -1618,11 +1618,29 @@ function BoxMetrics({ node }) {
   );
 }
 
+const DETAILS_WIDTH_KEY = "cradle-panel-details-width";
+const DETAILS_DEFAULT_WIDTH = 420;
+const DETAILS_MIN_WIDTH = 320;
+const DETAILS_PORTAL_MIN_WIDTH = 600;
+const DETAILS_MAIN_MIN_WIDTH = 240;
+
+function readDetailsWidth() {
+  try {
+    const n = Number(localStorage.getItem(DETAILS_WIDTH_KEY));
+    if (Number.isFinite(n) && n >= DETAILS_MIN_WIDTH) return n;
+  } catch {
+    // Default width below.
+  }
+  return DETAILS_DEFAULT_WIDTH;
+}
+
 // Details shows the selected node or edge.
 function Details() {
   const { graph, selected, select, name } = useContext(View);
   const node = graph.nodes.find((n) => n.id === selected);
   const edge = graph.edges.find((e) => edgeID(e) === selected);
+  const [width, setWidth] = useState(readDetailsWidth);
+  const [resizing, setResizing] = useState(false);
   const top = useRef(null);
   const opener = useRef(null); // element to restore focus to on close
   useEffect(() => {
@@ -1639,41 +1657,82 @@ function Details() {
     select(null);
   };
   if (!node && !edge) return null;
+  const minWidth = node?.kind === "portal" ? DETAILS_PORTAL_MIN_WIDTH : DETAILS_MIN_WIDTH;
+  const effectiveWidth = Math.max(minWidth, width);
+  const onDragStart = (e) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = e.currentTarget.parentElement.offsetWidth;
+    const max = Math.max(DETAILS_MIN_WIDTH, window.innerWidth - DETAILS_MAIN_MIN_WIDTH);
+    const min = Math.min(minWidth, max);
+    let next = startW;
+    let moved = false;
+    setResizing(true);
+    const move = (ev) => {
+      moved = true;
+      next = Math.min(max, Math.max(min, startW + (startX - ev.clientX)));
+      setWidth(next);
+    };
+    const up = () => {
+      setResizing(false);
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      if (!moved) return;
+      try {
+        localStorage.setItem(DETAILS_WIDTH_KEY, String(Math.round(next)));
+      } catch {
+        // Width resets on reload.
+      }
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+  };
   const { problems } = node ?? edge;
   return (
-    <aside className="details" aria-label="Details" ref={top} tabIndex={-1}>
-      <Box
-        bar tone={problems ? "alert" : "neutral"} status={problems ? "Problem" : node?.status ?? ""} code={node?.kind ?? edge.kind}
-        title={node ? node.name : `${name(edge.from)} to ${name(edge.to)}`} onClose={close}
-      >
-        {node ? (
-          <div className="details__head">
-            <p className="details__summary">{describe(node)}</p>
-            <Actions node={node} />
-          </div>
-        ) : null}
-        {problems?.map((text) => <p key={text} className="words">{text}</p>)}
-        {node ? (
-          <>
-            {node.kind === "box" ? <BoxMetrics node={node} /> : null}
-            {node.kind === "portal" ? <PortalPolicy node={node} /> : null}
-            <Rows title="Units" rows={node.units} />
-            <Edges title="Leads to" edges={graph.edges.filter((e) => e.from === node.id)} end="to" />
-            {node.kind === "box" ? <BoxPorts node={node} /> : null}
-            {node.kind === "box" ? <Slots node={node} /> : null}
-            {node.kind === "box" ? graph.edges.filter((e) => e.kind === "member" && e.from === node.id).map(({ to }) => (
-              <Edges key={to} title={`Routes of network ${name(to)}`} edges={graph.edges.filter((e) => e.kind === "route" && e.from === to)} end="to" />
-            )) : null}
-            <Edges title="Reached from" edges={graph.edges.filter((e) => e.to === node.id)} end="from" />
-            <Rows title="Settings" rows={node.settings} />
-          </>
-        ) : (
-          <>
-            <p><Link id={edge.from}>{name(edge.from)}</Link> {edge.kind === "member" ? "is in" : "to"} <Link id={edge.to}>{name(edge.to)}</Link></p>
-            <Names edge={edge} />
-          </>
-        )}
-      </Box>
+    <aside
+      className={`details${resizing ? " details--resizing" : ""}`}
+      style={{ "--details-width": `${effectiveWidth}px` }}
+      aria-label="Details"
+      ref={top}
+      tabIndex={-1}
+    >
+      <div className="details__grip" role="separator" aria-orientation="vertical" aria-label="Resize details panel" onPointerDown={onDragStart} />
+      <div className="details__scroll">
+        <Box
+          bar tone={problems ? "alert" : "neutral"} status={problems ? "Problem" : node?.status ?? ""} code={node?.kind ?? edge.kind}
+          title={node ? node.name : `${name(edge.from)} to ${name(edge.to)}`} onClose={close}
+        >
+          {node ? (
+            <div className="details__head">
+              <p className="details__summary">{describe(node)}</p>
+              <Actions node={node} />
+            </div>
+          ) : null}
+          {problems?.map((text) => <p key={text} className="words">{text}</p>)}
+          {node ? (
+            <>
+              {node.kind === "box" ? <BoxMetrics node={node} /> : null}
+              {node.kind === "portal" ? <PortalPolicy node={node} /> : null}
+              <Rows title="Units" rows={node.units} />
+              <Edges title="Leads to" edges={graph.edges.filter((e) => e.from === node.id)} end="to" />
+              {node.kind === "box" ? <BoxPorts node={node} /> : null}
+              {node.kind === "box" ? <Slots node={node} /> : null}
+              {node.kind === "box" ? graph.edges.filter((e) => e.kind === "member" && e.from === node.id).map(({ to }) => (
+                <Edges key={to} title={`Routes of network ${name(to)}`} edges={graph.edges.filter((e) => e.kind === "route" && e.from === to)} end="to" />
+              )) : null}
+              <Edges title="Reached from" edges={graph.edges.filter((e) => e.to === node.id)} end="from" />
+              <Rows title="Settings" rows={node.settings} />
+            </>
+          ) : (
+            <>
+              <p><Link id={edge.from}>{name(edge.from)}</Link> {edge.kind === "member" ? "is in" : "to"} <Link id={edge.to}>{name(edge.to)}</Link></p>
+              <Names edge={edge} />
+            </>
+          )}
+        </Box>
+      </div>
     </aside>
   );
 }
