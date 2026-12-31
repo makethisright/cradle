@@ -52,6 +52,10 @@ func wants(c *conf.Config) []want {
 			out = append(out, want{pool, conf.KindService + "/" + name, 0, conf.MaxLinkIndex, func(i int) { s.Index = i }})
 		}
 	}
+	for _, name := range slices.Sorted(maps.Keys(c.Portals)) {
+		p := c.Portals[name]
+		out = append(out, want{"portal", conf.KindPortal + "/" + name, 0, conf.MaxPortalIndex, func(i int) { p.Index = i }})
+	}
 	for _, name := range slices.Sorted(maps.Keys(c.Boxes)) {
 		b := c.Boxes[name]
 		out = append(out, want{"on-" + b.Network, conf.KindBox + "/" + name, conf.FirstMember, conf.LastMember,
@@ -59,7 +63,7 @@ func wants(c *conf.Config) []want {
 	}
 	c.VIPs = map[conf.Route]netip.Addr{}
 	for _, r := range c.NameRoutes() {
-		out = append(out, want{"vip", VIP + "/" + r.Service + "/" + r.Name, 1, conf.MaxVIPIndex,
+		out = append(out, want{"vip", VIP + "/" + r.Target + "/" + r.Name, 1, conf.MaxVIPIndex,
 			func(i int) { c.VIPs[r] = conf.VIPAddr(i) }})
 	}
 	return out

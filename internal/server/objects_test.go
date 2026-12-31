@@ -415,7 +415,6 @@ func TestRestartNeeded(t *testing.T) {
 		{"network/lab", api.Patch{"Route": {"default service:direct"}}, nil},
 		{"network/dev", api.Patch{"Route": {"default service:direct"}}, []string{"a"}},
 		{"network/dev", api.Patch{"Route": {"default service:direct", "a.com service:direct"}}, nil},
-		{"network/dev", api.Patch{"Egress": {"enforce"}}, []string{"a"}},
 	} {
 		var ch api.Changed
 		mustCall(t, handler(s), "PATCH", "/v1/objects/"+c.path, c.patch, &ch)

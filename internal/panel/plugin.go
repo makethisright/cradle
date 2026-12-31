@@ -39,6 +39,7 @@ type Plugin struct {
 	firewall core.Firewall
 	services core.Services
 	boxes    core.Boxes
+	portals  core.Portals
 	admins   Admins
 	secrets  Secrets
 	creds    Credentials
@@ -49,7 +50,13 @@ type Plugin struct {
 // secrets is nil, the panel can't change services or secrets. If creds is nil,
 // it has no credentials.
 func New(objects core.Objects, firewall core.Firewall, services core.Services, boxes core.Boxes, admins Admins, secrets Secrets, creds Credentials, types ...conf.ServiceType) *Plugin {
-	return &Plugin{objects, firewall, services, boxes, admins, secrets, creds, types}
+	return &Plugin{objects: objects, firewall: firewall, services: services, boxes: boxes, admins: admins, secrets: secrets, creds: creds, types: types}
+}
+
+// WithPortals attaches the portal policy and telemetry backend to the panel.
+func (p *Plugin) WithPortals(portals core.Portals) *Plugin {
+	p.portals = portals
+	return p
 }
 
 func (p *Plugin) Routes(_, pages *http.ServeMux) {
@@ -73,6 +80,17 @@ func (p *Plugin) Routes(_, pages *http.ServeMux) {
 	pages.HandleFunc("POST "+Path+"/boxes/{name}/{action}", p.action(p.runBox))
 	pages.HandleFunc("GET "+Path+"/boxes/{name}/shell", p.admin(p.boxShell))
 	pages.HandleFunc("POST "+Path+"/services/{name}/restart", p.action(p.restartService))
+	pages.HandleFunc("POST "+Path+"/portals", p.action(p.addPortal))
+	pages.HandleFunc("POST "+Path+"/portals/{name}/remove", p.action(p.removePortal))
+	if p.portals != nil {
+		pages.HandleFunc("GET "+Path+"/portals/{name}/observed", p.admin(p.portalObserved))
+		pages.HandleFunc("GET "+Path+"/portals/{name}/rules", p.admin(p.portalRules))
+		pages.HandleFunc("GET "+Path+"/portals/{name}/audit", p.admin(p.portalAudit))
+		pages.HandleFunc("POST "+Path+"/portals/{name}/mode", p.action(p.portalSetMode))
+		pages.HandleFunc("POST "+Path+"/portals/{name}/decide", p.action(p.portalDecide))
+		pages.HandleFunc("POST "+Path+"/portals/{name}/allow-observed", p.action(p.portalAllowObserved))
+		pages.HandleFunc("POST "+Path+"/portals/{name}/clear-observed", p.action(p.portalClearObserved))
+	}
 	if p.creds != nil {
 		pages.HandleFunc("POST "+Path+"/credentials", p.action(p.setCredential))
 		pages.HandleFunc("POST "+Path+"/credentials/remove", p.action(p.removeCredential))

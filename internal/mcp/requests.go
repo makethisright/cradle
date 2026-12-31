@@ -108,8 +108,10 @@ func serviceFor(c *conf.Config, n *conf.Network, names []string, service string)
 		if r.Name == "" {
 			return "", errors.New("the network has a default route, so the names are reachable already; give a service to reach them through that instead")
 		}
-		if exit := conf.NameOf(r.Service); c.Services[r.Service].IsExit() && !slices.Contains(exits, exit) {
-			exits = append(exits, exit)
+		if r.IsService() {
+			if exit := conf.NameOf(r.Target); c.Services[r.Target].IsExit() && !slices.Contains(exits, exit) {
+				exits = append(exits, exit)
+			}
 		}
 	}
 	if len(exits) != 1 {
@@ -165,7 +167,7 @@ type routeTo struct {
 func routesOf(n *conf.Network) []routeTo {
 	out := []routeTo{}
 	for _, r := range n.Routes {
-		out = append(out, routeTo{cmp.Or(r.Name, conf.DefaultRoute), conf.NameOf(r.Service)})
+		out = append(out, routeTo{cmp.Or(r.Name, conf.DefaultRoute), conf.NameOf(r.Target)})
 	}
 	return out
 }

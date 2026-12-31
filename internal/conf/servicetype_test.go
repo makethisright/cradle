@@ -96,14 +96,14 @@ func TestUnreachable(t *testing.T) {
 		want   []string
 	}{
 		{"api.a.com", nil, []string{"api.a.com"}},
-		{"api.a.com", []Route{{"a.com", "vpn"}}, []string{"api.a.com"}},
-		{"API.a.com.", []Route{{"api.a.com", "vpn"}}, nil},
-		{"api.a.com", []Route{{"", "direct"}}, nil},
-		{"1.1.1.1", []Route{{"", "direct"}}, nil},
-		{"1.1.1.1", []Route{{"a.com", "vpn"}}, []string{"1.1.1.1"}},
-		{"B.cyac.internal.", []Route{{"", "direct"}}, []string{"b.cyac.internal"}}, // an exit never resolves it
-		{"cyac.internal", []Route{{"", "direct"}}, []string{"cyac.internal"}},
-		{"b.cyac.internal", []Route{{"b.cyac.internal", "b"}}, nil},
+		{"api.a.com", []Route{{"a.com", KindService, "vpn"}}, []string{"api.a.com"}},
+		{"API.a.com.", []Route{{"api.a.com", KindService, "vpn"}}, nil},
+		{"api.a.com", []Route{{"", KindService, "direct"}}, nil},
+		{"1.1.1.1", []Route{{"", KindService, "direct"}}, nil},
+		{"1.1.1.1", []Route{{"a.com", KindService, "vpn"}}, []string{"1.1.1.1"}},
+		{"B.cyac.internal.", []Route{{"", KindService, "direct"}}, []string{"b.cyac.internal"}}, // an exit never resolves it
+		{"cyac.internal", []Route{{"", KindService, "direct"}}, []string{"cyac.internal"}},
+		{"b.cyac.internal", []Route{{"b.cyac.internal", KindService, "b"}}, nil},
 	} {
 		s := &Service{Process: &Process{Hosts: []string{c.host}}, Routes: c.routes}
 		if got := s.Unreachable(); !slices.Equal(got, c.want) {

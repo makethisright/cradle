@@ -95,6 +95,17 @@ func linked(c *conf.Config, tenant string) []*conf.Service {
 	return out
 }
 
+// portals lists tenant's portals, sorted.
+func portals(c *conf.Config, tenant string) []*conf.Portal {
+	var out []*conf.Portal
+	for _, name := range slices.Sorted(maps.Keys(c.Portals)) {
+		if p := c.Portals[name]; conf.TenantOf(name) == tenant {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 // Router is the plan for cradle-router@<tenant>: a netns that sends each new
 // connection of tenant's networks and services where their routes say, and
 // drops it if none does. Until Attach adds a service's routes, its traffic
@@ -103,10 +114,10 @@ func linked(c *conf.Config, tenant string) []*conf.Service {
 func Router(c *conf.Config, tenant string) Plan {
 	var p Plan
 	ns := RouterNetns(tenant)
-	services, networks := linked(c, tenant), routed(c, tenant)
+	services, networks, ps := linked(c, tenant), routed(c, tenant), portals(c, tenant)
 
 	p.ip("", "netns", "add", ns)
-	p.nftIn(ns, routerTable(c, networks, services))
+	p.nftIn(ns, routerTable(c, networks, services, ps))
 	p.forwarding(ns)
 	// Every rejected query gets its error, also in a burst.
 	p.up(in(ns, "sysctl", "-q", "-w", "net.ipv4.icmp_ratelimit=0")...)
@@ -173,7 +184,7 @@ func CanReload(before, after *conf.Config, tenant string) bool {
 func ReloadRouter(c *conf.Config, tenant string) Plan {
 	var p Plan
 	ns, services := RouterNetns(tenant), linked(c, tenant)
-	p.nftIn(ns, fmt.Sprintf("flush table inet %s\n%s", MappingTable, routerTable(c, routed(c, tenant), services)))
+	p.nftIn(ns, fmt.Sprintf("flush table inet %s\n%s", MappingTable, routerTable(c, routed(c, tenant), services, portals(c, tenant))))
 	for _, name := range slices.Sorted(maps.Keys(c.Networks)) {
 		n := c.Networks[name]
 		if conf.TenantOf(name) != tenant {
@@ -216,10 +227,21 @@ func (p *Plan) forwarding(ns string) {
 // would send them back out of the exit. unmapped resets connections to
 // virtual IPs that translate had no address for: after a router restart, a
 // client that keeps one open would otherwise wait for it to time out.
-func routerTable(c *conf.Config, networks []*conf.Network, services []*conf.Service) string {
+func routerTable(c *conf.Config, networks []*conf.Network, services []*conf.Service, portals []*conf.Portal) string {
 	const port53 = "meta l4proto { tcp, udp } th dport 53 accept"
-	var clients, chains, unmapped, forward, output, uplinks strings.Builder
+	var psets, clients, chains, unmapped, forward, output, uplinks strings.Builder
 	var clientIfs []string
+
+	for _, p := range portals {
+		psets.WriteString(portalSets(p))
+		var exitTable string
+		if exit := p.Exit(); exit != "" {
+			if s := c.Services[exit]; s != nil && s.IsExit() {
+				exitTable = linkOf(s).table
+			}
+		}
+		chains.WriteString(portalChain(p, exitTable))
+	}
 
 	// Boxes may use no other resolver. It fails at once, not by timeout.
 	const otherDNS = "\t\ttcp dport { 53, 853 } reject with tcp reset\n\t\tudp dport { 53, 853 } reject\n"
@@ -230,8 +252,14 @@ func routerTable(c *conf.Config, networks []*conf.Network, services []*conf.Serv
 		fmt.Fprintf(&chains, "\tchain from-%s {\n\t\tip daddr %s %s\n", ifname, resolver, port53)
 		fallback := "drop"
 		for _, r := range routes {
+			if r.IsPortal() {
+				if p := c.Portals[r.Target]; p != nil {
+					fallback = fmt.Sprintf("goto portal-%d", p.Index)
+				}
+				continue
+			}
 			verdict := "accept"
-			if s := c.Services[r.Service]; s.IsExit() {
+			if s := c.Services[r.Target]; s.IsExit() {
 				verdict = fmt.Sprintf("ct mark set %[1]s meta mark set %[1]s accept", linkOf(s).table)
 			}
 			if r.Name == "" {
@@ -284,7 +312,7 @@ func routerTable(c *conf.Config, networks []*conf.Network, services []*conf.Serv
 	map %s {
 		type ipv4_addr : ipv4_addr
 	}
-%s	chain classify {
+%s%s	chain classify {
 		type filter hook prerouting priority mangle; policy accept;
 		iifname "lo" accept
 		ct state invalid drop
@@ -317,7 +345,7 @@ func routerTable(c *conf.Config, networks []*conf.Network, services []*conf.Serv
 		type nat hook postrouting priority srcnat;
 %s	}
 }
-`, MappingTable, MappingMap, chains.String(), clients.String(), MappingMap,
+`, MappingTable, MappingMap, psets.String(), chains.String(), clients.String(), MappingMap,
 		unmapped.String(), input, forward.String(), output.String(), uplinks.String())
 }
 

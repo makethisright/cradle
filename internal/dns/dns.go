@@ -46,8 +46,24 @@ const (
 
 // Zone is what one router's resolver knows.
 type Zone struct {
-	Clients []Client        `json:"clients"`
-	Exits   map[string]Exit `json:"exits,omitempty"`
+	Clients []Client          `json:"clients"`
+	Portals map[string]Portal `json:"portals,omitempty"`
+	Exits   map[string]Exit   `json:"exits,omitempty"`
+}
+
+// Portal is a domain-filtering policy node in the tenant's router.
+type Portal struct {
+	Index int      `json:"index"`
+	Mode  string   `json:"mode"`
+	Exit  string   `json:"exit,omitempty"`
+	Allow []string `json:"allow,omitempty"`
+	Deny  []string `json:"deny,omitempty"`
+}
+
+// PortalRules holds the explicit allow and deny rule lists for a portal.
+type PortalRules struct {
+	Allow []string
+	Deny  []string
 }
 
 // Exit is a way out for queries: the resolvers to ask, in order, and the
@@ -64,12 +80,15 @@ type Client struct {
 	From   netip.Prefix          `json:"from"`
 	Names  map[string]netip.Addr `json:"names"`
 	Mapped map[string]Mapped     `json:"mapped,omitempty"`
-	// Default is the exit for every other name. Without one, they are
-	// refused.
+	// Default is the exit for every other name. Without one (and without a
+	// Portal), they are refused.
 	Default string `json:"default,omitempty"`
-	// Egress is the network's Egress=. It is empty for a service, whose
-	// lookups aren't reported.
-	Egress string `json:"egress,omitempty"`
+	// Portal is the full name of the portal that handles unmatched names for
+	// this client, if its default route leads to a portal.
+	Portal string `json:"portal,omitempty"`
+	// Identities maps each client source IP in From to its canonical label
+	// ("box:<name>" or "service:<name>").
+	Identities map[netip.Addr]string `json:"identities,omitempty"`
 }
 
 // Mapped is a name routed to an exit. Its answer is always VIP, which the
@@ -82,13 +101,18 @@ type Mapped struct {
 // Path is the zone file in dir of tenant's router.
 func Path(dir, tenant string) string { return filepath.Join(dir, tenant+".json") }
 
-// Write puts every router's zone file in dir.
-func Write(c *conf.Config, dir string) error {
+// Write puts every router's zone file in dir. portalRules may be nil if no
+// portal rules are loaded yet.
+func Write(c *conf.Config, dir string, portalRules ...map[string]PortalRules) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
+	var rules map[string]PortalRules
+	if len(portalRules) > 0 {
+		rules = portalRules[0]
+	}
 	for _, tenant := range c.RouterTenants() {
-		data, err := json.Marshal(RouterZone(c, tenant))
+		data, err := json.Marshal(RouterZone(c, tenant, rules))
 		if err != nil {
 			return err
 		}
@@ -223,12 +247,12 @@ func (s *Server) Answer(ctx context.Context, from netip.Addr, query []byte) []by
 		return reply(h, &q, dnsmessage.RCodeRefused, nil)
 	}
 	client := &z.Clients[i]
-	return s.report(client, from.Unmap(), h, &q, s.resolve(ctx, z, client, h, q, query))
+	return s.resolve(ctx, z, client, from.Unmap(), h, q, query)
 }
 
 // resolve returns the reply to query, which has header h and question q,
 // from client.
-func (s *Server) resolve(ctx context.Context, z Zone, client *Client, h dnsmessage.Header, q dnsmessage.Question, query []byte) []byte {
+func (s *Server) resolve(ctx context.Context, z Zone, client *Client, from netip.Addr, h dnsmessage.Header, q dnsmessage.Question, query []byte) []byte {
 	name := strings.ToLower(q.Name.String())
 	if addr, ok := client.Names[name]; ok {
 		if q.Type == dnsmessage.TypeA && q.Class == dnsmessage.ClassINET {
@@ -236,7 +260,6 @@ func (s *Server) resolve(ctx context.Context, z Zone, client *Client, h dnsmessa
 		}
 		return reply(h, &q, dnsmessage.RCodeSuccess, nil) // the name exists, with no records of that type
 	}
-	exit := client.Default
 	if m, ok := client.Mapped[name]; ok {
 		if q.Class != dnsmessage.ClassINET {
 			return reply(h, &q, dnsmessage.RCodeRefused, nil)
@@ -248,13 +271,18 @@ func (s *Server) resolve(ctx context.Context, z Zone, client *Client, h dnsmessa
 			// These could contain real addresses.
 			return reply(h, &q, dnsmessage.RCodeSuccess, nil)
 		}
-		exit = m.Exit
-	} else if name == zone || strings.HasSuffix(name, "."+zone) {
-		return reply(h, &q, dnsmessage.RCodeNameError, nil)
-	} else if name == firefoxCanary && client.Egress != "" {
+		return s.forward(ctx, z, m.Exit, h, &q, query)
+	}
+	if name == zone || strings.HasSuffix(name, "."+zone) {
 		return reply(h, &q, dnsmessage.RCodeNameError, nil)
 	}
-	return s.forward(ctx, z, exit, h, &q, query)
+	if client.Portal != "" {
+		if name == firefoxCanary {
+			return reply(h, &q, dnsmessage.RCodeNameError, nil)
+		}
+		return s.resolvePortal(ctx, z, client, from, h, &q, query)
+	}
+	return s.forward(ctx, z, client.Default, h, &q, query)
 }
 
 // forward returns the answer to query, which has header h and question q,
