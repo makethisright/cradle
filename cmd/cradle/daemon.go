@@ -27,6 +27,7 @@ import (
 	"github.com/makethisright/cradle/internal/export"
 	"github.com/makethisright/cradle/internal/mcp"
 	"github.com/makethisright/cradle/internal/metrics"
+	"github.com/makethisright/cradle/internal/pages"
 	"github.com/makethisright/cradle/internal/panel"
 	"github.com/makethisright/cradle/internal/portal"
 	"github.com/makethisright/cradle/internal/proxy/auth"
@@ -126,6 +127,9 @@ func daemon(o daemonOptions) error {
 		return errNoDataset
 	}
 	applog.Setup()
+	if err := pages.LoadDefault(); err != nil {
+		return fmt.Errorf("loading pages: %w", err)
+	}
 	lockFile, err := lock(stateDir)
 	if err != nil {
 		return err
@@ -427,7 +431,12 @@ type panelIn struct {
 }
 
 func newPanel(in panelIn) *panel.Plugin {
-	return panel.New(in.Objects, in.Firewall, in.Services, in.Boxes, in.Admins, in.Secrets, in.Creds, serviceTypes...).WithPortals(in.Portals)
+	p := panel.New(in.Objects, in.Firewall, in.Services, in.Boxes, in.Admins, in.Secrets, in.Creds, serviceTypes...).
+		WithPortals(in.Portals)
+	if fsys := pages.PanelFS(); fsys != nil {
+		p.WithFiles(fsys)
+	}
+	return p
 }
 
 type exportIn struct {

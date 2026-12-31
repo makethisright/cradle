@@ -198,7 +198,7 @@ for (const theme of Object.values(JSON.parse(read(themesFile)))) {
   };
   mkdirSync(join(out, theme.id, "panel"), { recursive: true });
   for (const [file, content] of Object.entries(pages)) writeFileSync(join(out, theme.id, `${file}.html`), content);
-  // One brand.html and brand.css for each theme the panel offers. package.nix
+  // One brand.html and brand.css for each theme the panel offers. nix/pages.nix
   // adds the others' to the default theme's panel.html and panel.css.
   const brand = brandTemplate(theme);
   const own = theme.tokens.slice(1).map((file) => scoped(theme.id, read(file)));

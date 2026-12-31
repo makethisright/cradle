@@ -7,6 +7,7 @@
 - CA certificates (for example `/etc/ssl/certs/ca-certificates.crt`), for pulling images and for `cradle-inject` with an `https` upstream.
 - For boxes: `/dev/kvm`, `cloud-hypervisor`, `/var/lib/cradle/vmlinux`, and `cradle-init`.
 - `cradle` loads `cradle-init` from `$CRADLE_INIT`, or from the directory containing `cradle`.
+- Without `-tags embedpages`, `cradle` and `cradle-proxy` load themed HTML pages and admin panel assets from `$CRADLE_PAGES`, then `../share/cradle/pages` relative to the executable, then `/usr/share/cradle/pages` (falling back to minimal built-in HTML pages, with the admin panel returning 404). With `-tags embedpages`, the pages are embedded in the binaries and `$CRADLE_PAGES` can still override them at runtime.
 - `cradle daemon` runs as root, from a service that must be called `cradle.service`, with `Type=notify`. Enable the service, because it writes and starts the units of the boxes after a boot. Set `KillMode=mixed` and a generous `TimeoutStopSec=` (such as **5min**): the daemon runs filesystem checks and resizes, and killing them mid-operation can damage the filesystem.
 - If another host firewall drops forwarded traffic, allow forwarding for the `direct` services' host interfaces (`crgw*`).
 
@@ -16,10 +17,11 @@ The guest kernel requires ext4, `virtio-pci` with `virtio-blk` and `virtio-net`,
 
 ## Nix and NixOS
 
-- `nix build` produces `cradle` (wrapped with all host tools except `zfs`, which must match the host kernel), `cradle-proxy`, `cradle-inject`, `cradle-wg`, `cradle-migrate`, static `cradle-init` in `libexec/cradle`, and shell completions.
+- `nix build .#cradle` builds the standalone Go binaries (`cradle`, wrapped with all host tools except `zfs`, which must match the host kernel; `cradle-proxy`; `cradle-inject`; `cradle-wg`; `cradle-migrate`; static `cradle-init` in `libexec/cradle`; and shell completions) with no dependency on `pages` or `cy-design-system`.
+- `nix build .#pages` builds `cradle-pages` from `internal/pages/web` and `internal/panel/web` using [cy-design-system](https://github.com/makethisright/cy-design-system) (pinned in `flake.nix`), installed under `share/cradle/pages`.
+- `nix build` (`.#default`) combines `cradle` and `pages` by building `cradle` with `-tags embedpages` so the pages are embedded in the binaries. For another theme, set `services.cradle.proxy.theme.default = "cyberacme"` on NixOS, or override `default.override { theme = "cyberacme"; }` (or `pages.override { theme = "cyberacme"; }`); `panelThemes` (`theme.selectable` on NixOS) selects the themes offered in the admin panel.
 - `flake.nix` also provides `guest-kernel`.
-- `nix develop` provides Go and the same toolset.
-- The HTML pages are not in git. `nix build` renders them from `internal/pages/web`, and bundles the admin panel from `internal/panel/web`, with the components of [cy-design-system](https://github.com/makethisright/cy-design-system), pinned in `flake.nix`, in every theme it has: `cy` (default), which has Cradle's own mark, `cyberacme`, and any others. A theme gets plain wording unless `internal/pages/web/build.mjs` has its own for it. The proxy's pages use one theme: `services.cradle.proxy.theme.default = "cyberacme"` on NixOS, or `cradle.override { theme = "cyberacme"; }`. The admin panel starts with it, and also embeds the themes of `theme.selectable` (`panelThemes` in the override), which are all of them unless you set it. Before running `go build` or `go test` by hand, run `nix run .#pages` in the repository root; the flake's `vet`, `test`, `staticcheck`, and `deadcode` apps do it themselves.
+- `nix develop` provides Go and the same toolset. Plain `go build` and `go test` work without building `pages`; to test an embedded build locally, run `nix run .#pages` first and pass `-tags embedpages`.
 
 ### NixOS Module
 
