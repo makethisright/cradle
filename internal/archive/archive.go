@@ -124,6 +124,9 @@ func NewReader(r io.Reader) (*Reader, error) {
 	if a.Manifest.Format != format {
 		return nil, fmt.Errorf("export format %q, not %q", a.Manifest.Format, format)
 	}
+	if conf.ValidName(a.Manifest.Name) {
+		a.Manifest.Name = conf.FullName(a.Manifest.Name, conf.DefaultTenant)
+	}
 	if !conf.ValidFullName(a.Manifest.Name) || !validSnapshot.MatchString(a.Manifest.Snapshot) {
 		return nil, fmt.Errorf("manifest.json names box %q, snapshot %q", a.Manifest.Name, a.Manifest.Snapshot)
 	}

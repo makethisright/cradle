@@ -68,6 +68,35 @@ func TestNotAnExport(t *testing.T) {
 	}
 }
 
+// Pre-qualification exports carry a bare box name in manifest.json, which
+// defaults to the default tenant; invalid names are still rejected.
+func TestBareManifestName(t *testing.T) {
+	var buf bytes.Buffer
+	w, err := NewWriter(&buf, Manifest{Name: "web", Snapshot: "cradle-export-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	r, err := NewReader(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Manifest.Name != "web.default" {
+		t.Errorf("manifest name = %q, want %q", r.Manifest.Name, "web.default")
+	}
+
+	for _, bad := range []string{"", "a.b.c", "web.", ".default", "../web"} {
+		var b bytes.Buffer
+		w, _ := NewWriter(&b, Manifest{Name: bad, Snapshot: "cradle-export-1"})
+		w.Close()
+		if _, err := NewReader(&b); err == nil {
+			t.Errorf("name %q was accepted", bad)
+		}
+	}
+}
+
 // A file that came as a stream, and is too long for one, is refused
 // rather than cut short.
 func TestReadFileTooLong(t *testing.T) {

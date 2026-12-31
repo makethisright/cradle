@@ -139,7 +139,7 @@ func TestQualify(t *testing.T) {
 			"tank/cradle/boxes", "tank/cradle/images", "tank/cradle/images/abc",
 			"tank/cradle/boxes/db", "tank/cradle/boxes/web", "tank/cradle/boxes/web/root", "tank/cradle/boxes/web.acme",
 		},
-		running: []string{"cradle-box@web.service", "cradle-network@dev.service", "cradle-box@web.acme.service", "cradle-router@default.service"},
+		running: []string{"cradle-box@web.service", "cradle-network@dev.service", "cradle-box@web.acme.service", "cradle-router@acme.service", "cradle-router@default.service"},
 		fail:    "rename tank/cradle/boxes/web tank/cradle/boxes/web.default",
 	}
 	e := h.env(t.TempDir())
@@ -238,11 +238,11 @@ func TestQualify(t *testing.T) {
 		t.Fatal(err)
 	}
 	if want := []string{
-		"stop cradle-box@web.service cradle-network@dev.service cradle-router@default.service",
+		"stop cradle-box@web.service cradle-network@dev.service cradle-router@acme.service cradle-router@default.service",
 		"rename tank/cradle/boxes/db tank/cradle/boxes/db.default",
 		"rename tank/cradle/boxes/web tank/cradle/boxes/web.default",
 		"rename tank/cradle/boxes/web tank/cradle/boxes/web.default",
-		"later cradle-box@web.default.service cradle-network@dev.default.service cradle-router@default.service",
+		"later cradle-box@web.default.service cradle-network@dev.default.service cradle-router@acme.service cradle-router@default.service",
 	}; !slices.Equal(h.did, want) {
 		t.Errorf("did %q, want %q", h.did, want)
 	}
@@ -350,5 +350,50 @@ func TestQualify(t *testing.T) {
 	h.did = nil
 	if err := migrate(e, migrations); err != nil || len(h.did) > 0 {
 		t.Errorf("again: %v, did %q", err, h.did)
+	}
+}
+
+func TestQualifyRestartResume(t *testing.T) {
+	h := &fakeHost{fail: "later cradle-box@web.default.service"}
+	e := h.env(t.TempDir())
+	e.dataset = "" // already past v3; should not require CRADLE_ZFS
+	if err := os.MkdirAll(e.stateDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s, err := state.Open(filepath.Join(e.stateDir, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	restart := restartPath(e)
+	write(t, restart, `["cradle-box@web.default.service"]`)
+
+	// First run: startLater fails, migrate returns nil and preserves restart file.
+	if err := migrate(e, migrations); err != nil {
+		t.Fatalf("first run: %v", err)
+	}
+	if _, err := os.Stat(restart); err != nil {
+		t.Fatalf("restart file removed on startLater failure: %v", err)
+	}
+	if want := []string{"later cradle-box@web.default.service"}; !slices.Equal(h.did, want) {
+		t.Errorf("first run did %q, want %q", h.did, want)
+	}
+
+	// Second run: retries startLater and removes restart file on success.
+	h.did = nil
+	if err := migrate(e, migrations); err != nil {
+		t.Fatalf("second run: %v", err)
+	}
+	if _, err := os.Stat(restart); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("restart file left after retry: %v", err)
+	}
+	if want := []string{"later cradle-box@web.default.service"}; !slices.Equal(h.did, want) {
+		t.Errorf("second run did %q, want %q", h.did, want)
+	}
+
+	// Third run: nothing left to do.
+	h.did = nil
+	if err := migrate(e, migrations); err != nil || len(h.did) > 0 {
+		t.Errorf("third run: %v, did %q", err, h.did)
 	}
 }

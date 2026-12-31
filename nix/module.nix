@@ -541,6 +541,8 @@ in
           # must run to completion.
           KillMode = "mixed";
           TimeoutStopSec = "5min";
+          # cradle-migrate may wait for running VMs to stop.
+          TimeoutStartSec = "15min";
           RuntimeDirectory = "cradle";
           # The sockets inside are 0660, root's and the groups' above.
           RuntimeDirectoryMode = "0755";

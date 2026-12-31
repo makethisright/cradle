@@ -26,15 +26,34 @@ import (
 
 const stateBefore = 3 // the version of state.db
 
+func restartPath(e *env) string { return filepath.Join(e.runDir, "migrate-restart.json") }
+
 func qualifyNeeded(e *env) (bool, error) {
-	return hasVersion(filepath.Join(e.stateDir, "state.db"), stateBefore)
+	if ok, err := hasVersion(filepath.Join(e.stateDir, "state.db"), stateBefore); ok || err != nil {
+		return ok, err
+	}
+	_, err := os.Stat(restartPath(e))
+	if err == nil {
+		return true, nil
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return false, err
 }
 
 func qualify(e *env) error {
+	restart := restartPath(e)
+	dbPending, err := hasVersion(filepath.Join(e.stateDir, "state.db"), stateBefore)
+	if err != nil {
+		return err
+	}
+	if !dbPending {
+		return startAgain(e, restart)
+	}
 	if e.dataset == "" {
 		return errors.New("CRADLE_ZFS must name the ZFS dataset for disks")
 	}
-	restart := filepath.Join(e.runDir, "migrate-restart.json")
 	if err := stopBare(e, restart); err != nil {
 		return err
 	}
@@ -78,26 +97,31 @@ func bareUnit(unit string) (kind, name string, ok bool) {
 	return "", "", false // the others are named for a tenant
 }
 
-// stopBare stops the units with bare names, plus the default tenant's router
-// (so its PartOf= helpers — cradle-egress@default, cradle-dns@default, and
-// cradle-map@default — restart on the new binary with qualified names). It
-// first saves the names that those that run will have in the file restart,
-// unless an earlier try did.
+// routerUnit reports whether unit is a tenant's router unit.
+func routerUnit(unit string) bool {
+	tenant, ok := strings.CutPrefix(unit, "cradle-"+conf.KindRouter+"@")
+	tenant, ok2 := strings.CutSuffix(tenant, ".service")
+	return ok && ok2 && conf.ValidName(tenant) && unit == units.Name(conf.KindRouter, tenant)
+}
+
+// stopBare stops the units with bare names, plus every tenant's router (so
+// its PartOf= helpers — cradle-egress@, cradle-dns@, and cradle-map@ — restart
+// on the new binary). It first saves the names that those that run will have
+// in the file restart, unless an earlier try did.
 func stopBare(e *env, restart string) error {
 	entries, err := os.ReadDir(e.unitsDir)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	defaultRouter := units.Name(conf.KindRouter, conf.DefaultTenant)
 	var bare, renamed []string
 	for _, entry := range entries {
 		switch kind, name, ok := bareUnit(entry.Name()); {
 		case ok:
 			bare = append(bare, entry.Name())
 			renamed = append(renamed, units.Name(kind, qualified(name)))
-		case entry.Name() == defaultRouter:
-			bare = append(bare, defaultRouter)
-			renamed = append(renamed, defaultRouter)
+		case routerUnit(entry.Name()):
+			bare = append(bare, entry.Name())
+			renamed = append(renamed, entry.Name())
 		}
 	}
 	states, err := e.states(bare...)
@@ -145,6 +169,7 @@ func startAgain(e *env, restart string) error {
 	if err := e.startLater(again...); err != nil {
 		// The state is migrated, so failing would only keep the daemon down.
 		slog.Error("start these units by hand", "units", again, "error", err)
+		return nil
 	}
 	return os.Remove(restart)
 }

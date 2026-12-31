@@ -109,7 +109,16 @@ inputs.cradle.url = "github:makethisright/cradle";
 
 `cradle-migrate` upgrades the state of an older version, and does nothing if it is current. The NixOS module runs it before each start of the daemon. On other hosts, add it to `cradle.service` as `ExecStartPre=`. It needs `$CRADLE_ZFS`, and `zfs`, `systemctl` and `systemd-run` on `PATH`. If it fails, the daemon doesn't start. `journalctl -u cradle` shows why, and the next start continues the migration.
 
-A migration can't be undone. Before an upgrade that has one, stop the daemon and copy `/var/lib/cradle/*.db`.
+A migration can't be undone, and copying `/var/lib/cradle/*.db` alone is not enough to roll back because datasets, logs, and credentials are also renamed. Before an upgrade that has a migration, stop the daemon, snapshot `$CRADLE_ZFS` recursively, and back up `/var/lib/cradle`.
+
+### Egress Portals
+
+`Egress=` on networks is replaced by [portals](specs/portals.md). When the daemon opens a database with `Egress=enforce` on a network that has a `default` route, it moves that route behind `<network>-egress.<tenant>` in `enforce` mode with no allow rules (refusing all domains until allowed) and restarts running boxes on formerly-enforcing networks to remove the old bridge rules. To restore traffic while you build an allowlist, switch the portal to audit mode and then promote observed domains:
+
+```sh
+cradle portal set <portal> --mode audit
+cradle portal allow-observed <portal> --enforce
+```
 
 ### Full Names in the Default Tenant
 
