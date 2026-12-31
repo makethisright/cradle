@@ -160,6 +160,51 @@ The upstream must have a public IPv4 address or be another service. The router d
 - If the file is missing, `cradle attach` fails, and `systemctl status cradle-service@nanogpt.default` shows why. The unit tries again every second.
 - `cradle service set nanogpt` changes the settings, and restarts the proxy. It also starts one that failed, if a route leads to it.
 
+### `github`
+
+This prefab is a GitHub API and Git Smart HTTP proxy (`cradle-github`) that handles GitHub OAuth on behalf of the user so boxes need no GitHub credentials:
+
+```sh
+cradle secret set gh-oauth-secret       # GitHub OAuth App or GitHub App client secret
+cradle service new github --type github \
+  --client-id Ov23li... \
+  --client-secret-file secret:gh-oauth-secret
+cradle attach service:github direct     # reaches github.com, api.github.com, uploads.github.com
+cradle attach dev github                # routes github.cyac.internal to the service
+```
+
+| Flag | Is |
+| :--- | :--- |
+| `--client-id` | The GitHub OAuth App or GitHub App client ID. Required. |
+| `--client-secret-file` | Source of the single-line OAuth client secret: `secret:<secret>` or a host file path. Required. |
+| `--scopes` | Comma- or space-separated GitHub OAuth scopes (default `repo,read:org`; use `none` for GitHub Apps). |
+| `--host` | Hostname boxes use to reach the service (default `<service>.cyac.internal`). |
+
+To authorize the service with GitHub, register `https://<pages-domain>/__cradle/services/<service>.<tenant>/callback` (for example `https://<pages-domain>/__cradle/services/github.default/callback`) as the OAuth App's callback URL, sign in to the `--pages` endpoint with a **tenant-level `open` grant** (`cradle token create --tenant <tenant>`), and open `https://<pages-domain>/__cradle/services/<service>.<tenant>/`. The token and a name-constrained local CA are stored in `/var/lib/cradle-service/<service>.<tenant>`.
+
+Inside a box on `dev`:
+
+```sh
+# 1. Trust the service's local CA (required for gh, which uses https://)
+curl -fsSL http://github.cyac.internal/ca.crt -o /usr/local/share/ca-certificates/cradle-github.crt
+update-ca-certificates
+
+# 2. Point gh at the service (any Authorization sent by the box is ignored and replaced)
+export GH_HOST=github.cyac.internal
+export GH_ENTERPRISE_TOKEN=ignored
+gh api user
+git clone https://github.cyac.internal/<owner>/<repo>.git
+# Plain HTTP also works for git without installing the CA:
+git clone http://github.cyac.internal/<owner>/<repo>.git
+```
+
+Notes:
+
+- Every box on a network routed to the service shares the connected GitHub account's permissions.
+- Disconnecting removes the token stored in Cradle; revoke the OAuth app in GitHub settings to invalidate it upstream.
+- Browser-originated cross-origin requests and CORS preflights to the service are refused so web pages opened in a box's browser cannot use the connected account.
+- Archive tarballs, release asset downloads, and Actions logs redirect to other GitHub hosts (such as `codeload.github.com` and `objects.githubusercontent.com`); route those hosts separately if boxes need them. Git LFS is not proxied.
+
 ### Secrets
 
 A secret belongs to a tenant, and only its services can use it, as `secret:<secret>`:
