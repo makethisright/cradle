@@ -160,6 +160,12 @@ func (p *Plugin) drainLocked(ctx context.Context, tenant string) {
 	if err != nil {
 		return
 	}
+	for i := range batch.Observed {
+		batch.Observed[i].Node = p.node
+	}
+	for i := range batch.DNSCache {
+		batch.DNSCache[i].Node = p.node
+	}
 	if err := p.store.Ingest(batch); err != nil {
 		slog.Warn("ingesting portal telemetry", "tenant", tenant, "error", err)
 		return // the helper sends it again

@@ -280,7 +280,7 @@ SQLite holds only compact OLTP state and deduplicated rollups (`rules`, `audit_l
 
 `cradle daemon` exposes a Prometheus text-format `/metrics` endpoint on an optional listen address (`--metrics-addr`, e.g. `127.0.0.1:9100`, configurable via `services.cradle.metrics.listenAddress` in `nix/module.nix`; disabled if unset, zero mandatory TSDB dependency).
 
-Labels stay **strictly low-cardinality** (`tenant`, `portal`, `node`, `box`, `verdict`, `action`)—never unbounded `domain` or `ip` values:
+Labels stay **strictly low-cardinality** (`tenant`, `portal`, `node`, `box`, `disk`, `verdict`, `action`)—never unbounded `domain` or `ip` values:
 
 | Metric | Type | Labels | Meaning |
 | :--- | :--- | :--- | :--- |
@@ -290,10 +290,10 @@ Labels stay **strictly low-cardinality** (`tenant`, `portal`, `node`, `box`, `ve
 | `cradle_portal_rules` | Gauge | `tenant`, `portal`, `action` (`allow`\|`deny`) | Active explicit rule count |
 | `cradle_portal_cardinality_dropped_total` | Counter | `tenant`, `portal`, `node` | Lookups dropped by per-client cardinality caps (flood signal) |
 | `cradle_box_up` | Gauge | `tenant`, `box`, `node` | `1` when box is running and its agent responded recently |
-| `cradle_box_cpu_seconds_total` | Counter | `tenant`, `box`, `node` | Cumulative guest CPU time |
+| `cradle_box_load1` | Gauge | `tenant`, `box`, `node` | 1-minute guest load average |
 | `cradle_box_memory_used_bytes` | Gauge | `tenant`, `box`, `node` | Guest memory in use |
-| `cradle_box_memory_balloon_bytes` | Gauge | `tenant`, `box`, `node` | Current VM memory balloon size |
-| `cradle_box_disk_used_bytes` | Gauge | `tenant`, `box`, `node` | Box disk usage |
+| `cradle_box_memory_total_bytes` | Gauge | `tenant`, `box`, `node` | Total guest memory in bytes |
+| `cradle_box_disk_used_bytes` | Gauge | `tenant`, `box`, `node`, `disk` | Box disk usage |
 
 `cradle-egress@<tenant>` maintains its per-tenant portal counters/histograms in memory and serves them to `cradle daemon` over its existing Unix socket (`/run/cradle-egress/<tenant>/sock`) when scraped, so operators only configure a single scrape target per host.
 

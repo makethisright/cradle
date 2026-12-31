@@ -248,8 +248,7 @@ func (s *Server) attach(r *http.Request) (any, error) {
 	return s.change(r, edit(kind, name, func(st *core.State, o *conf.Object) error {
 		names := req.Names
 		if len(names) == 0 {
-			if target, isPortal := strings.CutPrefix(req.Service, conf.KindPortal+":"); isPortal {
-				_ = target
+			if strings.HasPrefix(req.Service, conf.KindPortal+":") {
 				names = []string{conf.DefaultRoute}
 			} else {
 				svcName := strings.TrimPrefix(req.Service, conf.KindService+":")

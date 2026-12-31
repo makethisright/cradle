@@ -375,6 +375,18 @@ in
         panel, and only `cradle request` approves.
       '';
     };
+
+    metrics = {
+      listenAddress = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        example = "127.0.0.1:9100";
+        description = ''
+          Listen address for the daemon's Prometheus /metrics endpoint
+          (--metrics-addr). Disabled when null.
+        '';
+      };
+    };
   };
 
   config = lib.mkMerge [
@@ -518,6 +530,10 @@ in
             ++ lib.optionals (cfg.pages != null) [
               "--pages"
               cfg.pages
+            ]
+            ++ lib.optionals (cfg.metrics.listenAddress != null) [
+              "--metrics-addr"
+              cfg.metrics.listenAddress
             ]
           );
           # Let the daemon stop its own disk work: filesystem checks and resizes

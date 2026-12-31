@@ -12,6 +12,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/makethisright/cradle/internal/conf"
@@ -25,6 +26,9 @@ type Store struct {
 	*sqlite.DB
 	types   []conf.ServiceType
 	version int64 // see core.State; only a transaction may use it
+
+	egressMu sync.Mutex
+	migrated migratedEgress
 }
 
 const schema = `
@@ -67,11 +71,32 @@ func Open(path string, types ...conf.ServiceType) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := db.Tx(replaceEgress); err != nil {
+	var migrated migratedEgress
+	if err := db.Tx(func(tx *sql.Tx) error {
+		var err error
+		migrated, err = replaceEgress(tx)
+		return err
+	}); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	return &Store{DB: db, types: types, version: 1}, nil
+	return &Store{DB: db, types: types, version: 1, migrated: migrated}, nil
+}
+
+// MigratedEgress returns copies of the tenants and formerly-enforcing networks
+// whose Egress= setting was replaced when this Store was opened.
+func (s *Store) MigratedEgress() (tenants, enforceNetworks []string) {
+	s.egressMu.Lock()
+	defer s.egressMu.Unlock()
+	return slices.Clone(s.migrated.tenants), slices.Clone(s.migrated.enforceNetworks)
+}
+
+// ClearMigratedEgress forgets the egress migration record after units have
+// been reconciled.
+func (s *Store) ClearMigratedEgress() {
+	s.egressMu.Lock()
+	defer s.egressMu.Unlock()
+	s.migrated = migratedEgress{}
 }
 
 // tenants lists the tenants, sorted.

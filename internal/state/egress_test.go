@@ -3,6 +3,7 @@ package state
 import (
 	"database/sql"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/makethisright/cradle/internal/conf"
@@ -44,9 +45,19 @@ func TestReplaceEgress(t *testing.T) {
 	}
 	s.Close()
 
-	for range 2 { // the second time, there is nothing to replace
+	for i := range 2 { // the second time, there is nothing to replace
 		if s, err = Open(path); err != nil {
 			t.Fatal(err)
+		}
+		gotTenants, gotEnforce := s.MigratedEgress()
+		if i == 0 {
+			wantTenants := []string{"acme", conf.DefaultTenant}
+			wantEnforce := []string{conf.FullName("names", conf.DefaultTenant), "strict.acme"}
+			if !slices.Equal(gotTenants, wantTenants) || !slices.Equal(gotEnforce, wantEnforce) {
+				t.Errorf("MigratedEgress() = (%v, %v), want (%v, %v)", gotTenants, gotEnforce, wantTenants, wantEnforce)
+			}
+		} else if len(gotTenants) != 0 || len(gotEnforce) != 0 {
+			t.Errorf("second Open MigratedEgress() = (%v, %v), want empty", gotTenants, gotEnforce)
 		}
 		st := load(t, s)
 		if len(st.Problems) > 0 {

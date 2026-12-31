@@ -1,6 +1,7 @@
 package units
 
 import (
+	"errors"
 	"flag"
 	"maps"
 	"os"
@@ -186,5 +187,34 @@ func TestGenerateOwnDNS(t *testing.T) {
 	}
 	if !strings.Contains(drop, "After=cradle-dns@default.service\n") {
 		t.Errorf("OwnDNS service drop-in missing dns ordering:\n%s", drop)
+	}
+}
+
+func TestBrokenPortalUnit(t *testing.T) {
+	portalName := conf.FullName("bad", conf.DefaultTenant)
+	u := Name(conf.KindPortal, portalName)
+	c, _ := conf.Build(nil)
+	o := Generate(c, []conf.Problem{{Kind: conf.KindPortal, Name: portalName, Err: errors.New("bad mode")}}, "/bin/cradle")
+	if _, ok := o.Files[u]; !ok {
+		t.Fatalf("missing broken portal unit %s", u)
+	}
+	if !ours.MatchString(u) {
+		t.Fatalf("%s does not match ours", u)
+	}
+
+	dir := t.TempDir()
+	if changed, err := o.Sync(dir); err != nil || !changed {
+		t.Fatalf("Sync broken portal: changed=%v err=%v", changed, err)
+	}
+
+	empty := Generate(c, nil, "/bin/cradle")
+	if stale, err := empty.Stale(dir); err != nil || !slices.Equal(stale, []string{u}) {
+		t.Fatalf("Stale = %v, %v; want [%s]", stale, err, u)
+	}
+	if changed, err := empty.Sync(dir); err != nil || !changed {
+		t.Fatalf("Sync empty: changed=%v err=%v", changed, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, u)); !os.IsNotExist(err) {
+		t.Errorf("%s still exists: %v", u, err)
 	}
 }
