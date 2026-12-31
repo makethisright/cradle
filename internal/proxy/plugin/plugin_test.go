@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -342,6 +343,18 @@ func TestRemove(t *testing.T) {
 	d.must("DELETE", "/v1/grants/"+itoa(acme.ID), nil, nil)
 	d.change(core.Change{RemoveTenants: []string{"acme"}})
 
+	// Expired tokens/grants do not block tenant removal and are swept on remove.
+	d.change(core.Change{AddTenants: []string{"acme"}})
+	var tok api.Token
+	d.must("POST", "/v1/tokens", api.NewToken{Allow: api.Allow{Tenant: "acme"}}, &tok)
+	if err := d.grants.ExpireToken(tok.ID, time.Now().Add(-time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	d.change(core.Change{RemoveTenants: []string{"acme"}})
+	if toks, gs, err := d.grants.List(); err != nil || len(toks) != 0 || len(gs) != 0 {
+		t.Errorf("expired tenant grants left behind: toks=%+v gs=%+v err=%v", toks, gs, err)
+	}
+
 	d.expose(api.Expose{Ports: map[string]int{"web": 80}})
 	d.grant("oidc:alice", api.Allow{Box: "a"})
 	d.grant("oidc:alice", api.Allow{Box: "a", Port: "web"})
@@ -389,6 +402,40 @@ func TestExposeMerge(t *testing.T) {
 	// A host that Let's Encrypt has no certificates for.
 	if d.call("PUT", "/v1/boxes/a/route", api.Expose{Ports: map[string]int{"ab--c": 80}}, nil) == 200 {
 		t.Error("exposed a bad host")
+	}
+}
+
+func TestExposeImagePorts(t *testing.T) {
+	d := newDaemon(t, "local=https://x.test")
+	img := filepath.Join(d.objects.Run.State, "disks", "a", "image.json")
+	if err := os.MkdirAll(filepath.Dir(img), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(img, []byte(`{"expose":{"web":80}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rule := func(name string, port int) core.Rule {
+		return core.Expose("local", "a", name, port, false)
+	}
+
+	// Bare expose uses the image's ports.
+	d.expose(api.Expose{})
+	if got := d.rules("a"); !slices.Equal(got, []core.Rule{rule("web", 80)}) {
+		t.Fatalf("bare expose: %+v", got)
+	}
+
+	// After unexposing an image port, exposing another port does not silently
+	// re-expose the unexposed image port.
+	d.must("DELETE", "/v1/boxes/a/route?port=web", nil, nil)
+	d.expose(api.Expose{Ports: map[string]int{"api": 3000}})
+	if got := d.rules("a"); !slices.Equal(got, []core.Rule{rule("api", 3000)}) {
+		t.Fatalf("after unexpose + expose other: %+v", got)
+	}
+
+	// Bare expose explicitly re-adds the image's ports alongside existing ones.
+	d.expose(api.Expose{})
+	if got := d.rules("a"); !slices.Equal(got, []core.Rule{rule("api", 3000), rule("web", 80)}) {
+		t.Fatalf("bare re-expose: %+v", got)
 	}
 }
 

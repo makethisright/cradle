@@ -19,6 +19,7 @@ import (
 	"github.com/makethisright/cradle/internal/conf"
 	"github.com/makethisright/cradle/internal/core"
 	"github.com/makethisright/cradle/internal/httpapi"
+	"github.com/makethisright/cradle/internal/proxy/auth"
 	"github.com/makethisright/cradle/internal/proxy/grants"
 	"github.com/makethisright/cradle/internal/proxy/link"
 )
@@ -157,7 +158,7 @@ func (p *Plugin) check(ev *core.Event) (err error) {
 			return err
 		}
 		for _, g := range gs {
-			if slices.Contains(ev.RemoveTenants, g.Tenant) {
+			if auth.Live(g.Expires) && slices.Contains(ev.RemoveTenants, g.Tenant) {
 				return fmt.Errorf("tenant %s still has grant %d, to %s", g.Tenant, g.ID, holder(g.To, toks))
 			}
 		}
@@ -192,6 +193,15 @@ func (p *Plugin) remove(ev *core.Event) error {
 		}
 		if n > 0 {
 			slog.Info("deleted grants of a port", "endpoint", gone.endpoint, "box", gone.box, "port", gone.name, "count", n)
+		}
+	}
+	for _, t := range ev.RemoveTenants {
+		n, err := p.grants.DeleteTenant(t)
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			slog.Info("deleted expired grants of a tenant", "tenant", t, "count", n)
 		}
 	}
 	if !ev.Purge {

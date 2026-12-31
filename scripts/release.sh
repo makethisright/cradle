@@ -5,9 +5,9 @@
 # PROUD.DEFAULT.SHAME, and regenerates CHANGELOG.md from the pull requests
 # merged into main (first-parent merge commits) between v* tags; commits
 # pushed straight to main are left out. Bumping one part
-# zeroes the parts after it. It commits and tags nothing: merge the result,
-# then tag that merge with v<x.y.z>. A release pull request titled
-# "Release v<x.y.z>" is left out of the changelog.
+# zeroes the parts after it. It commits and tags nothing: when VERSION changes
+# on main, .github/workflows/release.yml tags and publishes the release. A
+# pull request titled "Release v<x.y.z>" is left out of the changelog.
 set -eu
 cd "$(dirname "$0")/.."
 repo=https://github.com/makethisright/cradle
@@ -80,4 +80,4 @@ section() {
 echo "$next" >VERSION
 
 echo "VERSION and CHANGELOG.md are at v$next. Open a pull request titled"
-echo "\"Release v$next\"; once it is merged: git tag v$next <merge commit> && git push origin v$next"
+echo "\"Release v$next\"; merging it into main tags and publishes the release."

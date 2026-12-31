@@ -115,7 +115,16 @@ func (b *Boxes) State(name string) api.State {
 
 func (b *Boxes) Start(name string, wait bool) error { return b.unit("start", name, wait) }
 
-func (b *Boxes) Stop(name string, wait bool) error { return b.unit("stop", name, wait) }
+func (b *Boxes) Stop(name string, wait bool) error {
+	st, err := b.Objects.Load()
+	if err != nil {
+		return err
+	}
+	if _, err := st.Object(conf.KindBox, name); err != nil && b.State(name).Phase == api.Stopped {
+		return err
+	}
+	return b.Systemctl.Do("stop", wait, units.Name(conf.KindBox, name))
+}
 
 func (b *Boxes) Restart(name string, wait bool) error { return b.unit("restart", name, wait) }
 

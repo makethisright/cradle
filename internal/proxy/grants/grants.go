@@ -240,6 +240,11 @@ func (s *Store) DeleteBox(box string) (n int64, err error) {
 	return s.delete(`box = ?`, box)
 }
 
+// DeleteTenant deletes the grants for tenant.
+func (s *Store) DeleteTenant(tenant string) (n int64, err error) {
+	return s.delete(`tenant = ?`, tenant)
+}
+
 // delete deletes the grants that match where, and the tokens that have none
 // left.
 func (s *Store) delete(where string, args ...any) (n int64, err error) {

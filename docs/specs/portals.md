@@ -65,7 +65,7 @@ Route=default portal:web-egress
 - a route targeting a `portal` that does not exist in the same tenant;
 - removing a `portal` while a `network` or `service` still routes to it.
 
-Domain allow/deny rules are **not** stored as `settings` key-value lines on the `portal` object: they have per-rule audit context (`reason`, `decided_by`, `decided_via`, `meta`) and may number in the hundreds, so they live in dedicated `portal` tables (`/var/lib/cradle/portals.db` in SQLite for now, designed for a clean future swap to [PostgreSQL](postgres.md)). Removing a portal deletes its rules, observed traffic, and DNS cache (while retaining its audit log—see [Database schema](#database-schema)).
+Domain allow/deny rules are **not** stored as `settings` key-value lines on the `portal` object: they have per-rule audit context (`reason`, `decided_by`, `decided_via`, `meta`) and may number in the hundreds, so they live in dedicated `portal` tables (`/var/lib/cradle/portals.db` in SQLite for now, designed for a clean future swap to [PostgreSQL](postgres.md)). Removing a portal deletes its rules, observed traffic, and DNS cache (while retaining its audit log—see [Database schema](#database-schema-varlibcradleportalsdb)).
 
 ### Leases
 

@@ -98,7 +98,7 @@ The second kind has no `name`. This lists all of them for a box:
 jq -c 'select(.address)' /var/log/cradle-egress/default/web.jsonl
 ```
 
-To drop these connections instead of only recording them, run `cradle network set <network> --egress enforce`, and restart the network's boxes. Check the records first: programs that contain fixed addresses, or that use DNS over HTTPS, stop working.
+To drop these connections instead of only recording them, run `cradle network set <network> --egress enforce`, and restart the network's boxes. Check the records first: programs that contain fixed addresses, or that use DNS over HTTPS, stop working. Detaching a network's last route clears `Egress=` automatically.
 
 In both modes, the router rejects ports 53 and 853 to anything but its own resolver and names that have a route.
 
@@ -106,7 +106,7 @@ In both modes, the router rejects ports 53 and 853 to anything but its own resol
 
 ## Services
 
-A `service` is a network namespace (`cradle-svc-<name>`) with something that runs in it. The router is its only way out, and `/etc/resolv.conf` has the router's resolver. What runs is one of these:
+A `service` is a network namespace (`cradle-svc-<name>`) with something that runs in it. The router is its only way out, and its resolver is the router's: `/etc/resolv.conf` names it, except for [`inject`](#inject), which asks its default gateway directly. What runs is one of these:
 
 - a prefab, with `--type`. `cradle` writes its unit, including the sandbox and the secrets;
 - [systemd units of your own](#your-own-units), with `--unit`.
@@ -154,6 +154,7 @@ The upstream must have a public IPv4 address or be another service. The router d
 | `--scheme` | A word to put before the value, with a space after it. |
 
 - The proxy replaces the header if the box sent it, and removes `X-Forwarded-*` headers.
+- It uses Go's resolver to send upstream DNS queries to the service's default gateway on port **53** (or `-dns` if invoked directly), ignoring `/etc/resolv.conf` nameservers and search domains; `/etc/hosts` still applies.
 - It streams responses.
 - It reads the value at startup. `cradle secret set` restarts it automatically; after editing your own file or upgrading `cradle`, run `cradle service restart nanogpt`.
 - If the file is missing, `cradle attach` fails, and `systemctl status cradle-service@nanogpt` shows why. The unit tries again every second.
@@ -207,7 +208,7 @@ The [admin panel](admin-panel.md#services) does all of this in one form, includi
 - Hooks (`PreUp=`, etc.), `Table=`, and `SaveConfig=` are rejected.
 - The encrypted packets follow the service's own routes. A public endpoint needs `Route=default service:direct`.
 - Two interfaces must not use the same key.
-- `cradle` refuses a secret without a private key and a peer, or with a malformed key. It doesn't check a host file.
+- `cradle` refuses a secret without an IPv4 `Address=`, a `PrivateKey=`, and a `[Peer]` with a `PublicKey=`, or with a malformed key or unsupported `wg-quick` setting. It doesn't check a host file.
 - If the tunnel can't start, for example because the endpoint's name doesn't resolve, systemd tries again every few seconds. Changes don't wait for it: the panel and `systemctl status cradle-service@mullvad` tell whether it runs.
 
 If you prefer to manage your own systemd unit instead of `Type=wireguard`:

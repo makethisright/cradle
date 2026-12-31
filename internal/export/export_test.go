@@ -52,6 +52,10 @@ receive)
 	for a; do case "$a" in mountpoint=*) mp="${a#mountpoint=}" ;; esac; done
 	if [ -n "$mp" ]; then mkdir -p "$mp" && cat > "$mp/image.json"
 	else cat > /dev/null; mkdir -p "` + box.DevDir + `/$last"; fi ;;
+rename)
+	from="$3"; to="$4"
+	base="` + filepath.Dir(filepath.Dir(imageRecord)) + `"
+	mv "$base/${from##*/}" "$base/${to##*/}" ;;
 esac
 `
 	for name, script := range map[string]string{"zfs": zfs, "mount": "#!/bin/sh\n", "umount": "#!/bin/sh\n"} {
@@ -184,9 +188,10 @@ func TestExportImport(t *testing.T) {
 	for _, want := range []string{
 		"snapshot -r tank/boxes/a@cradle-export-",
 		"send tank/boxes/a/root@cradle-export-",
-		"receive -u -o mountpoint=" + filepath.Join(d.run.State, "disks", "c") + " tank/boxes/c\n",
-		"receive -u -o volmode=dev tank/boxes/c/root\n",
-		"destroy -r tank/boxes/c@cradle-export-",
+		"receive -u -o mountpoint=" + filepath.Join(d.run.State, "disks", "c.import-"),
+		"receive -u -o volmode=dev tank/boxes/c.import-",
+		"rename -u tank/boxes/c.import-",
+		"set mountpoint=" + filepath.Join(d.run.State, "disks", "c") + " tank/boxes/c\n",
 		"destroy -r tank/boxes/a@cradle-export-",
 	} {
 		if !strings.Contains(string(calls), want) {
@@ -222,6 +227,9 @@ func TestExportImport(t *testing.T) {
 	}
 	if d.has("e") {
 		t.Error("a failed import left its box")
+	}
+	if after, _ := os.ReadFile(log); strings.Contains(string(after), "destroy -r tank/boxes/e\n") {
+		t.Errorf("aborted import destroyed target dataset instead of staging dataset:\n%s", after)
 	}
 
 	// The box is saved, so its disks must stay.

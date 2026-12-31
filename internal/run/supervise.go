@@ -29,13 +29,22 @@ type supervisor struct {
 	st api.State
 
 	kick chan struct{} // a change to report; holds one
+	stop chan struct{} // close gave up waiting
 	done chan struct{} // the reporter has stopped
 	ln   net.Listener
 }
 
+var (
+	retryEvery   = 2 * time.Second
+	closeTimeout = 12 * time.Second
+)
+
 // supervise starts reporting kind/name's state.
 func (r *Runner) supervise(kind, name string) *supervisor {
-	s := &supervisor{kind: kind, name: name, report: r.Report, kick: make(chan struct{}, 1), done: make(chan struct{})}
+	s := &supervisor{
+		kind: kind, name: name, report: r.Report,
+		kick: make(chan struct{}, 1), stop: make(chan struct{}), done: make(chan struct{}),
+	}
 	if s.report == nil {
 		s.report = func(string, string, api.State) error { return nil }
 	}
@@ -44,19 +53,27 @@ func (r *Runner) supervise(kind, name string) *supervisor {
 }
 
 // reporter sends the latest state after every change, coalescing bursts
-// and retrying failures every 2s until kick is closed and the final state
-// is sent (or fails once more).
+// and retrying failures every retryEvery until kick is closed and the
+// final state is sent, or stop is closed on timeout.
 func (s *supervisor) reporter() {
 	defer close(s.done)
+	kick := s.kick
 	var retry <-chan time.Time
-	failing := false
+	closing, failing := false, false
 	for {
-		open := true
 		select {
-		case _, open = <-s.kick:
+		case _, open := <-kick:
+			if !open {
+				kick, closing = nil, true
+				if !failing {
+					return
+				}
+				if retry != nil {
+					continue
+				}
+			}
 		case <-retry:
-		}
-		if !open && !failing {
+		case <-s.stop:
 			return
 		}
 		st := s.state()
@@ -65,11 +82,11 @@ func (s *supervisor) reporter() {
 			log.Printf("telling the daemon %s is %s: %v", s.name, st.Phase, err)
 		}
 		failing, retry = err != nil, nil
-		if !open {
+		if !failing && closing {
 			return
 		}
 		if failing {
-			retry = time.After(2 * time.Second)
+			retry = time.After(retryEvery)
 		}
 	}
 }
@@ -128,7 +145,7 @@ func (s *supervisor) serve(path string) error {
 	return nil
 }
 
-// close stops serving and waits up to 12s for pending reports to finish.
+// close stops serving and waits up to closeTimeout for pending reports to finish.
 func (s *supervisor) close() {
 	if s.ln != nil {
 		s.ln.Close() // removes the socket file
@@ -136,7 +153,8 @@ func (s *supervisor) close() {
 	close(s.kick)
 	select {
 	case <-s.done:
-	case <-time.After(12 * time.Second):
+	case <-time.After(closeTimeout):
+		close(s.stop)
 		log.Printf("gave up telling the daemon %s is %s", s.name, s.state().Phase)
 	}
 }

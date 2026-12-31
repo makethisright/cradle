@@ -3,7 +3,7 @@
 ## Host Requirements
 
 - Linux with systemd, root privileges, and a ZFS pool (`$CRADLE_ZFS`, for example `rpool/cradle`).
-- Tools on `PATH`: `ip` (`iproute2`), `nft`, `mount`, `zfs`, `mkfs.ext4`, `e2fsck`, `resize2fs`, GNU `tar`, `sysctl` (`procps`), and `wg` (for `cradle-wg`).
+- Tools on `PATH`: `ip` (`iproute2`), `nft`, `mount` and `umount`, `cp`, `zfs`, `mkfs.ext4`, `dumpe2fs`, `e2fsck`, `resize2fs`, GNU `tar`, `sysctl` (`procps`), and `wg` (for `cradle-wg`).
 - CA certificates (for example `/etc/ssl/certs/ca-certificates.crt`), for pulling images and for `cradle-inject` with an `https` upstream.
 - For boxes: `/dev/kvm`, `cloud-hypervisor`, `/var/lib/cradle/vmlinux`, and `cradle-init`.
 - `cradle` loads `cradle-init` from `$CRADLE_INIT`, or from the directory containing `cradle`.
@@ -12,7 +12,7 @@
 
 ### Guest Kernel Requirements
 
-The guest kernel requires ext4, `virtio-pci` with `virtio-blk` and `virtio-net`, `CONFIG_IP_PNP`, `CONFIG_BLK_DEV_INITRD`, `CONFIG_VIRTIO_VSOCKETS`, and on `x86_64`, `CONFIG_PVH` and ACPI. The flake's `guest-kernel` package includes these plus TUN, policy routing, and nftables for Tailscale inside boxes, veth, bridge, dummy, and WireGuard devices and netem for network testing, and overlayfs and bridge netfilter for Docker.
+The guest kernel requires ext4, `virtio-pci` with `virtio-blk` and `virtio-net`, `CONFIG_IP_PNP`, `CONFIG_BLK_DEV_INITRD`, `CONFIG_VIRTIO_VSOCKETS`, and on `x86_64`, `CONFIG_PVH` and ACPI. The flake's `guest-kernel` package includes these plus TUN, policy routing, and nftables for Tailscale inside boxes, veth, bridge, dummy, and WireGuard devices and netem for network testing, overlayfs and bridge netfilter for Docker, and CPU quotas, pressure metrics, VXLAN, IP sets, and the netfilter modules kube-proxy and CNIs use for Kubernetes.
 
 ## Nix and NixOS
 
@@ -30,7 +30,7 @@ The module configures the host for `cradle`:
 - Installs `cradle.service` and the guest kernel.
 - With `proxy.domain` or `proxy.sites`, installs `cradle-proxy.service` (user `cradle-proxy`, `CAP_NET_BIND_SERVICE` only, state in `/var/lib/cradle-proxy`). `proxy.domain` is the endpoint `local`.
 - For each of `relays`, installs `cradle-relay-<name>.service`, which connects the endpoint of that name to [a proxy on another host](remote-proxy.md).
-- Adds a systemd drop-in for `cradle-box@` to add host `zfs` to `PATH` and order after `zfs.target`.
+- Adds a systemd drop-in for `cradle-box@` to set `CRADLE_ZFS`, add host `zfs` to `PATH`, and order after `zfs.target`.
 - Exposes `services.cradle.package` to override the package.
 
 ```nix
@@ -67,7 +67,7 @@ The module configures the host for `cradle`:
 }
 ```
 
-Warning: `networking.nftables.flushRuleset = true` clears the host's nftables tables for `direct` services, networks, and boxes on every firewall reload until those units restart.
+Warning: `networking.nftables.flushRuleset = true` clears the host's nftables tables for routers (`direct` uplinks), networks, and boxes on every firewall reload until those units restart.
 
 If `net.bridge.bridge-nf-call-iptables` is `1` (Docker and Kubernetes usually set it), traffic inside a cradle network also passes the host's own firewall rules. A firewall that drops forwarded traffic by default, as Docker's can, then blocks it. Allow traffic that stays on a cradle bridge, for example with `iptables -I DOCKER-USER -i crn+ -o crn+ -j ACCEPT`.
 
@@ -107,18 +107,16 @@ inputs.cradle.url = "github:makethisright/cradle";
 
 ## Releases and Versioning
 
-Versions follow [PrideVer](https://pridever.org) (`PROUD.DEFAULT.SHAME`) and are stored in [VERSION](../VERSION). Nix builds inject it via `-X main.version`; plain `go build` reports `dev`.
+Versions follow [PrideVer](https://pridever.org) (`PROUD.DEFAULT.SHAME`) and are stored in [VERSION](../VERSION). Nix builds inject it and the commit into `internal/version` via `-ldflags`, so `cradle version` prints `0.1.1 (092066c)`. Plain `go build` reports `dev` with the commit from Go's build info.
 
-To release:
+To release (`.github/workflows/release.yml`):
 
-1. Run `scripts/release.sh proud|default|shame` (or pass an explicit version) to update `VERSION` and `CHANGELOG.md`.
-2. Open a pull request titled `Release v<x.y.z>`.
-3. Merge the pull request.
-4. Tag the merge commit `v<x.y.z>`.
+1. Dispatch the **release** GitHub Actions workflow with `proud`, `default`, or `shame`. It updates `VERSION`, regenerates `CHANGELOG.md`, and opens a pull request titled `Release v<x.y.z>`. To do this by hand, or to set an exact version, run `scripts/release.sh proud|default|shame|<x.y.z>`. The script only changes the two files, so open the pull request with that title yourself.
+2. Merge the pull request into `main`. When `VERSION` changes on `main`, the **release** workflow tags the merge commit `v<x.y.z>` and publishes the GitHub release with its `CHANGELOG.md` section.
 
 ## Testing Status
 
-CI (`.github/workflows/go.yml`) runs `gofmt`, `go vet`, `go test`, and `staticcheck` on every pull request and push to `main`. `go test` checks golden outputs for `internal/units` and `internal/render`, and validates rendered nftables scripts with `nft -c` when `nft` and user namespaces are available.
+CI (`.github/workflows/go.yml`) builds `.#cradle` and runs `gofmt`, `go vet`, `go test`, `staticcheck`, and `deadcode` (warning annotations, non-failing) on every pull request and push to `main`. `go test` checks golden outputs for `internal/units` and `internal/render`, and validates rendered nftables scripts with `nft -c` when `nft` and user namespaces are available.
 
 ### Tested
 
@@ -145,7 +143,8 @@ CI (`.github/workflows/go.yml`) runs `gofmt`, `go vet`, `go test`, and `staticch
 ### Not Built Yet
 
 - API socket authentication (beyond the `SO_PEERCRED` root check on state updates).
-- Terminal resize forwarding and exit status propagation in `cradle exec`.
+- Terminal resize forwarding in `cradle exec` and the admin panel shell. The guest gets the terminal size once, when the command starts.
+- Exit status propagation in `cradle exec`. The admin panel shell shows it.
 - SSH front door.
 - Cloud Hypervisor `--landlock` confinement.
 - Auto-starting stopped boxes on proxy request.

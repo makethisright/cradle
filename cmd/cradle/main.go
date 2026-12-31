@@ -40,11 +40,8 @@ import (
 	proxyplugin "github.com/makethisright/cradle/internal/proxy/plugin"
 	"github.com/makethisright/cradle/internal/run"
 	"github.com/makethisright/cradle/internal/runtime/cloudhypervisor"
+	"github.com/makethisright/cradle/internal/version"
 )
-
-// version is the release, set at build time from VERSION (the Nix package
-// passes -ldflags "-X main.version=..."); plain go builds say "dev".
-var version = "dev"
 
 func main() {
 	log.SetFlags(0)
@@ -89,9 +86,9 @@ under the ZFS dataset $CRADLE_ZFS (e.g. rpool/cradle).`,
 	root.AddCommand(hostCmds()...)
 	root.AddCommand(&cobra.Command{
 		Use:   "version",
-		Short: "Print the release",
+		Short: "Print the release and commit",
 		Args:  cobra.NoArgs,
-		Run:   func(*cobra.Command, []string) { fmt.Println(version) },
+		Run:   func(*cobra.Command, []string) { fmt.Println(version.String()) },
 	})
 	return root
 }

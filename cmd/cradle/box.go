@@ -111,9 +111,9 @@ box's volumes, unless given --force --destructive, which discards it.`
 		Use:     "expose <box> [<pname>=<port>...]",
 		GroupID: "access",
 		Short:   "Serve a box's ports at https://<pname>.<box>.<root domain>",
-		Long: `Serves each <pname>=<port> at https://<pname>.<box>.<root domain>, along
-with the image's cyac.nullvoid.space/expose.<pname>=<port> labels; ports
-exposed before stay. A host is open to whoever has a grant for it (cradle
+		Long: `Serves each <pname>=<port> at https://<pname>.<box>.<root domain>, or with no
+ports given, the image's cyac.nullvoid.space/expose.<pname>=<port> labels;
+ports exposed before stay. A host is open to whoever has a grant for it (cradle
 token, cradle grant). With --public, the ports given are open to anyone, and
 without it they need a grant again.
 

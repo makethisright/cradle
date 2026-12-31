@@ -7,7 +7,10 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -74,5 +77,59 @@ func TestExecDisconnectEndsHandler(t *testing.T) {
 				t.Fatal("exec handler did not exit after client disconnected")
 			}
 		})
+	}
+}
+
+func TestFifoWriter(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "console.in")
+	w := &fifoWriter{path: p}
+	defer w.Close()
+
+	// Stopped (no FIFO): discards without error.
+	if n, err := w.Write([]byte("ignored")); err != nil || n != 7 {
+		t.Fatalf("stopped write: n=%d err=%v", n, err)
+	}
+
+	// Box starts: FIFO created and reader opened.
+	if err := syscall.Mkfifo(p, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r1, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write([]byte("hello")); err != nil {
+		t.Fatalf("first write: %v", err)
+	}
+	buf := make([]byte, 16)
+	n, err := r1.Read(buf)
+	if err != nil || string(buf[:n]) != "hello" {
+		t.Fatalf("first read: %q, %v", buf[:n], err)
+	}
+
+	// Box restarts: old FIFO reader closes, new FIFO created and opened.
+	r1.Close()
+	os.Remove(p)
+	if err := syscall.Mkfifo(p, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r2, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r2.Close()
+	if _, err := w.Write([]byte("again")); err != nil {
+		t.Fatalf("after restart write: %v", err)
+	}
+	n, err = r2.Read(buf)
+	if err != nil || string(buf[:n]) != "again" {
+		t.Fatalf("after restart read: %q, %v", buf[:n], err)
+	}
+
+	// Box stops: reader closes, FIFO removed; writes discard without error.
+	r2.Close()
+	os.Remove(p)
+	if n, err := w.Write([]byte("bye")); err != nil || n != 3 {
+		t.Fatalf("after stop write: n=%d err=%v", n, err)
 	}
 }

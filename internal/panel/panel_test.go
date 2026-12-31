@@ -23,6 +23,7 @@ import (
 	"github.com/makethisright/cradle/internal/secret"
 	"github.com/makethisright/cradle/internal/servicetype/wireguard"
 	"github.com/makethisright/cradle/internal/state"
+	"github.com/makethisright/cradle/internal/version"
 )
 
 // admins has the tenants of every visitor.
@@ -139,7 +140,7 @@ func TestGraph(t *testing.T) {
 	_, _, h := testPanel(t, admins{"default", "acme"})
 	got := graphOf(t, h, "")
 	want := Graph{
-		Tenants: []string{"acme", "default"}, Tenant: "acme", DefaultImage: conf.DefaultImage,
+		Tenants: []string{"acme", "default"}, Tenant: "acme", Version: version.String(), DefaultImage: conf.DefaultImage,
 		Nodes: []*Node{
 			{ID: "box:other.acme", Kind: "box", Name: "other", Status: "stopped", Detail: got.Nodes[0].Detail, Settings: []api.Setting{{Key: "Image", Value: "i"}, {Key: "Network", Value: "dev"}}, Actions: []string{"start", "edit", "remove"}},
 			{ID: "network:dev.acme", Kind: "network", Name: "dev", Detail: "sealed", Actions: []string{"route"}},
@@ -210,6 +211,9 @@ func TestGraphWithoutStates(t *testing.T) {
 	g := graphOf(t, h, "default")
 	if len(g.Problems) != 2 || len(g.Nodes) != 9 {
 		t.Errorf("%s", must(json.Marshal(g)))
+	}
+	if web := g.Nodes[slices.IndexFunc(g.Nodes, func(n *Node) bool { return n.ID == "box:web" })]; !slices.Contains(web.Actions, actionStop) {
+		t.Errorf("running box without list entry should still offer stop: %v", web.Actions)
 	}
 	for _, e := range g.Edges {
 		if len(e.Problems) > 0 {

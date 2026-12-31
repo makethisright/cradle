@@ -52,6 +52,7 @@
           cradle = pkgs.callPackage ./nix/package.nix {
             inherit pages;
             buildGoModule = pkgs.buildGo127Module;
+            commit = self.shortRev or self.dirtyShortRev or "";
           };
           default = cradle;
           # The proxy's HTML pages in each theme. cradle embeds one; for

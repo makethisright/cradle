@@ -20,10 +20,8 @@ import (
 	"github.com/makethisright/cradle/internal/applog"
 	"github.com/makethisright/cradle/internal/proxy/link"
 	"github.com/makethisright/cradle/internal/proxy/tunnel"
+	"github.com/makethisright/cradle/internal/version"
 )
-
-// version is the release, set at build time like that of cradle.
-var version = "dev"
 
 func main() {
 	log.SetFlags(0)
@@ -42,9 +40,9 @@ func rootCmd() *cobra.Command {
 	}
 	root.AddCommand(serveCmd(), relayCmd(), keygenCmd(), pinCmd(), &cobra.Command{
 		Use:   "version",
-		Short: "Print the release",
+		Short: "Print the release and commit",
 		Args:  cobra.NoArgs,
-		Run:   func(*cobra.Command, []string) { fmt.Println(version) },
+		Run:   func(*cobra.Command, []string) { fmt.Println(version.String()) },
 	})
 	return root
 }

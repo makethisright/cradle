@@ -5,18 +5,161 @@ export const NODE = { width: 220, height: 108 };
 
 export const edgeID = (edge) => `${edge.from} > ${edge.to}`;
 
-// place returns deterministic node positions keyed by node id.
+const NODESEP = 28;
+const CORRIDOR = 36; // half-height clearance around a crossing multi-rank edge
+
+// bezierY approximates the y of a horizontal-tangent Bezier edge at x.
+function bezierY(x0, y0, x1, y1, x) {
+  const t = Math.max(0, Math.min(1, (x - x0) / (x1 - x0)));
+  return y0 + (y1 - y0) * (3 * t * t - 2 * t * t * t);
+}
+
+// countCrossings counts edges incident to id (at candidate center cy) that would
+// cross any of crossingEdges.
+function countCrossings(id, cy, colX, edges, crossingEdges, pos) {
+  let count = 0;
+  for (const edge of edges) {
+    if (edge.from !== id && edge.to !== id) continue;
+    const otherId = edge.from === id ? edge.to : edge.from;
+    const other = pos.get(otherId);
+    if (!other) continue;
+    const oy = other.y + NODE.height / 2;
+    for (const c of crossingEdges) {
+      if (otherId === c.from || otherId === c.to) continue;
+      const ca = pos.get(c.from), cb = pos.get(c.to);
+      const x0 = ca.x + NODE.width, y0 = ca.y + NODE.height / 2;
+      const x1 = cb.x, y1 = cb.y + NODE.height / 2;
+      const sideNode = Math.sign(cy - bezierY(x0, y0, x1, y1, colX + NODE.width / 2));
+      const sideOther = Math.sign(oy - bezierY(x0, y0, x1, y1, other.x + NODE.width / 2));
+      if (sideNode !== 0 && sideOther !== 0 && sideNode !== sideOther) count++;
+    }
+  }
+  return count;
+}
+
+// place returns deterministic node positions keyed by node id. Columns crossed
+// by multi-rank edges are cleared right-to-left, choosing the side split that
+// minimizes edge crossings while keeping symmetric graphs balanced.
 export function place({ nodes, edges }) {
   const g = new Graph();
-  g.setGraph({ rankdir: "LR", nodesep: 28, ranksep: 150 });
+  g.setGraph({ rankdir: "LR", nodesep: NODESEP, edgesep: NODESEP, ranksep: 150 });
   g.setDefaultEdgeLabel(() => ({}));
   for (const node of nodes) g.setNode(node.id, { ...NODE });
   for (const edge of edges) g.setEdge(edge.from, edge.to);
   layout(g);
-  return new Map(nodes.map(({ id }) => {
+
+  const pos = new Map(nodes.map(({ id }) => {
     const { x, y } = g.node(id);
     return [id, { x: x - NODE.width / 2, y: y - NODE.height / 2 }];
   }));
+
+  const cols = new Map();
+  for (const { id } of nodes) {
+    const { x } = pos.get(id);
+    if (!cols.has(x)) cols.set(x, []);
+    cols.get(x).push(id);
+  }
+
+  for (const colX of [...cols.keys()].sort((a, b) => b - a)) {
+    const crossing = edges.filter((edge) => {
+      const a = pos.get(edge.from), b = pos.get(edge.to);
+      return a && b && a.x < colX && b.x > colX;
+    });
+    if (crossing.length === 0) continue;
+
+    const raw = crossing.map((edge) => {
+      const a = pos.get(edge.from), b = pos.get(edge.to);
+      const x0 = a.x + NODE.width, y0 = a.y + NODE.height / 2;
+      const x1 = b.x, y1 = b.y + NODE.height / 2;
+      const yl = bezierY(x0, y0, x1, y1, colX);
+      const yr = bezierY(x0, y0, x1, y1, colX + NODE.width);
+      return { lo: Math.min(yl, yr) - CORRIDOR, hi: Math.max(yl, yr) + CORRIDOR };
+    });
+    raw.sort((a, b) => a.lo - b.lo);
+    const corridors = [raw[0]];
+    for (let i = 1; i < raw.length; i++) {
+      const prev = corridors[corridors.length - 1];
+      if (raw[i].lo - prev.hi < NODE.height) prev.hi = Math.max(prev.hi, raw[i].hi);
+      else corridors.push(raw[i]);
+    }
+
+    const colIds = cols.get(colX).sort((a, b) => pos.get(a).y - pos.get(b).y);
+    const overlaps = colIds.some((id) => {
+      const { y } = pos.get(id);
+      return corridors.some((c) => y < c.hi && y + NODE.height > c.lo);
+    });
+    if (!overlaps) continue;
+
+    if (corridors.length === 1) {
+      const { lo, hi } = corridors[0];
+      const origYs = colIds.map((id) => pos.get(id).y);
+      let bestK = 0, bestScore = Infinity;
+      for (let k = 0; k <= colIds.length; k++) {
+        let crossings = 0, disp = 0;
+        for (let i = 0; i < colIds.length; i++) {
+          const y = i < k
+            ? lo - NODE.height - (k - 1 - i) * (NODE.height + NODESEP)
+            : hi + (i - k) * (NODE.height + NODESEP);
+          crossings += countCrossings(colIds[i], y + NODE.height / 2, colX, edges, crossing, pos);
+          disp += Math.abs(y - origYs[i]);
+        }
+        const imbalance = Math.abs(k - colIds.length / 2);
+        const score = crossings * 1e6 + imbalance * 1e3 + disp * 1e-3;
+        if (score < bestScore) { bestScore = score; bestK = k; }
+      }
+      for (let i = 0; i < colIds.length; i++) {
+        pos.get(colIds[i]).y = i < bestK
+          ? lo - NODE.height - (bestK - 1 - i) * (NODE.height + NODESEP)
+          : hi + (i - bestK) * (NODE.height + NODESEP);
+      }
+      continue;
+    }
+
+    const slots = [{ lo: -Infinity, hi: corridors[0].lo, ids: [] }];
+    for (let i = 0; i < corridors.length - 1; i++) {
+      slots.push({ lo: corridors[i].hi, hi: corridors[i + 1].lo, ids: [] });
+    }
+    slots.push({ lo: corridors[corridors.length - 1].hi, hi: Infinity, ids: [] });
+    for (const id of colIds) {
+      const cy = pos.get(id).y + NODE.height / 2;
+      let best = 0, bestDist = Infinity;
+      for (let i = 0; i < slots.length; i++) {
+        const s = slots[i];
+        const cap = Number.isFinite(s.hi - s.lo)
+          ? Math.floor((s.hi - s.lo + NODESEP) / (NODE.height + NODESEP))
+          : Infinity;
+        if (s.ids.length >= cap) continue;
+        const dist = cy < s.lo ? s.lo - cy : cy > s.hi ? cy - s.hi : 0;
+        if (dist < bestDist) { bestDist = dist; best = i; }
+      }
+      slots[best].ids.push(id);
+    }
+    for (const { lo, hi, ids } of slots) {
+      if (ids.length === 0) continue;
+      if (!Number.isFinite(lo)) {
+        for (let i = ids.length - 1; i >= 0; i--) {
+          pos.get(ids[i]).y = hi - NODE.height - (ids.length - 1 - i) * (NODE.height + NODESEP);
+        }
+      } else if (!Number.isFinite(hi)) {
+        for (let i = 0; i < ids.length; i++) {
+          pos.get(ids[i]).y = lo + i * (NODE.height + NODESEP);
+        }
+      } else {
+        const total = ids.length * NODE.height + (ids.length - 1) * NODESEP;
+        const start = lo + (hi - lo - total) / 2;
+        for (let i = 0; i < ids.length; i++) {
+          pos.get(ids[i]).y = start + i * (NODE.height + NODESEP);
+        }
+      }
+    }
+  }
+
+  let minY = Infinity;
+  for (const p of pos.values()) if (p.y < minY) minY = p.y;
+  if (Number.isFinite(minY) && minY !== 0) {
+    for (const p of pos.values()) p.y -= minY;
+  }
+  return pos;
 }
 
 // connected returns the ids of a node or edge and all upstream and downstream
