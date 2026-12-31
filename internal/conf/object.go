@@ -83,6 +83,7 @@ func Label(kind, name string) string { return kind + " " + name }
 var sections = map[string]string{
 	KindNetwork: "Network",
 	KindService: "Service",
+	KindPortal:  "Portal",
 	KindBox:     "Box",
 }
 

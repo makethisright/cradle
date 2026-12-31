@@ -55,13 +55,14 @@ func TestBuild(t *testing.T) {
 	}
 	want := &Config{
 		Networks: map[string]*Network{"dev": {Name: "dev", Routes: []Route{
-			{"nanogpt.cyac.internal", "nanogpt"}, {"github.com", "mullvad"}, {"", "direct"},
-		}, Egress: Audit}},
+			{"nanogpt.cyac.internal", KindService, "nanogpt"}, {"github.com", KindService, "mullvad"}, {"", KindService, "direct"},
+		}}},
 		Services: map[string]*Service{
 			"direct":  {Name: "direct", Direct: true},
-			"nanogpt": {Name: "nanogpt", Units: []string{"nanogpt.service"}, Routes: []Route{{"", "mullvad"}}},
-			"mullvad": {Name: "mullvad", Units: []string{"mullvad@a.service"}, Exit: "wg0", DNS: "10.64.0.1", Routes: []Route{{"", "direct"}}},
+			"nanogpt": {Name: "nanogpt", Units: []string{"nanogpt.service"}, Routes: []Route{{"", KindService, "mullvad"}}},
+			"mullvad": {Name: "mullvad", Units: []string{"mullvad@a.service"}, Exit: "wg0", DNS: "10.64.0.1", Routes: []Route{{"", KindService, "direct"}}},
 		},
+		Portals: map[string]*Portal{},
 		Boxes: map[string]*Box{"a": {
 			Name: "a",
 			Workload: Workload{
@@ -78,7 +79,7 @@ func TestBuild(t *testing.T) {
 	if !reflect.DeepEqual(c, want) {
 		t.Errorf("got  %+v\nwant %+v", c, want)
 	}
-	if got, want := c.NameRoutes(), []Route{{"github.com", "mullvad"}, {"nanogpt.cyac.internal", "nanogpt"}}; !slices.Equal(got, want) {
+	if got, want := c.NameRoutes(), []Route{{"github.com", KindService, "mullvad"}, {"nanogpt.cyac.internal", KindService, "nanogpt"}}; !slices.Equal(got, want) {
 		t.Errorf("NameRoutes = %v, want %v", got, want)
 	}
 }

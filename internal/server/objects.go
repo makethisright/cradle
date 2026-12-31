@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/makethisright/cradle/internal/api"
 	"github.com/makethisright/cradle/internal/conf"
@@ -131,7 +132,9 @@ func unreachable(c *conf.Config, kind, name string) map[string][]string {
 		services, routes = []string{name}, sv.Routes
 	}
 	for _, r := range routes {
-		services = append(services, r.Service)
+		if r.IsService() {
+			services = append(services, r.Target)
+		}
 	}
 	out := map[string][]string{}
 	for _, s := range services {
@@ -245,16 +248,21 @@ func (s *Server) attach(r *http.Request) (any, error) {
 	return s.change(r, edit(kind, name, func(st *core.State, o *conf.Object) error {
 		names := req.Names
 		if len(names) == 0 {
-			service := conf.FullName(req.Service, conf.TenantOf(name))
-			if s := st.Config.Services[service]; s != nil {
-				names = []string{s.RouteName()}
+			if strings.HasPrefix(req.Service, conf.KindPortal+":") {
+				names = []string{conf.DefaultRoute}
 			} else {
-				sv, err := st.Object(conf.KindService, service)
-				if err != nil && req.Service != conf.DirectService {
-					return err
+				svcName := strings.TrimPrefix(req.Service, conf.KindService+":")
+				service := conf.FullName(svcName, conf.TenantOf(name))
+				if s := st.Config.Services[service]; s != nil {
+					names = []string{s.RouteName()}
+				} else {
+					sv, err := st.Object(conf.KindService, service)
+					if err != nil && svcName != conf.DirectService {
+						return err
+					}
+					sv.Name = cmp.Or(sv.Name, service)
+					names = []string{sv.RouteName()}
 				}
-				sv.Name = cmp.Or(sv.Name, service)
-				names = []string{sv.RouteName()}
 			}
 		}
 		return o.Attach(req.Service, names, req.Replace)

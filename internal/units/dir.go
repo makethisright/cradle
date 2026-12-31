@@ -16,7 +16,7 @@ const Dir = "/run/systemd/system"
 // ours are the names that Generate gives: what doesn't match is not cradle's
 // to touch.
 var ours = regexp.MustCompile(`^(cradle\.target|cradle\.target\.wants/[^/]+|` +
-	`cradle-(network|service|box|router|netns|attach|map|egress|dns)@[^/]+\.service|` +
+	`cradle-(network|service|portal|box|router|netns|attach|map|egress|dns)@[^/]+\.service|` +
 	`[^/]+\.service\.d/50-cradle\.conf)$`)
 
 // written lists the files and symlinks in dir that are ours, sorted.

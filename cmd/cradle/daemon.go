@@ -23,10 +23,12 @@ import (
 	"github.com/makethisright/cradle/internal/core/objects"
 	"github.com/makethisright/cradle/internal/credential"
 	"github.com/makethisright/cradle/internal/dns"
+	"github.com/makethisright/cradle/internal/egress"
 	"github.com/makethisright/cradle/internal/export"
 	"github.com/makethisright/cradle/internal/mcp"
 	"github.com/makethisright/cradle/internal/metrics"
 	"github.com/makethisright/cradle/internal/panel"
+	"github.com/makethisright/cradle/internal/portal"
 	"github.com/makethisright/cradle/internal/proxy/auth"
 	"github.com/makethisright/cradle/internal/proxy/grants"
 	"github.com/makethisright/cradle/internal/proxy/link"
@@ -43,12 +45,13 @@ import (
 const linkDir = "/run/cradle/links"
 
 type daemonOptions struct {
-	Socket     string // of the API
-	Dataset    string // the ZFS dataset for disks
-	Group      string // of the API socket
-	Endpoints  []proxyplugin.Endpoint
-	LinkGroups map[string]string // of the endpoints' sockets, by endpoint
-	Pages      string            // the endpoint with the pages
+	Socket      string // of the API
+	Dataset     string // the ZFS dataset for disks
+	Group       string // of the API socket
+	Endpoints   []proxyplugin.Endpoint
+	LinkGroups  map[string]string // of the endpoints' sockets, by endpoint
+	Pages       string            // the endpoint with the pages
+	MetricsAddr string            // optional Prometheus /metrics listen address
 }
 
 // daemonCore is the daemon without its plugins.
@@ -96,7 +99,9 @@ func daemonPlugins() []fx.Option {
 			fx.Provide(newSecrets, func(p *secret.Plugin) panel.Secrets { return p }),
 			plugin(func(p *secret.Plugin) *secret.Plugin { return p }),
 		),
+		fx.Options(fx.Provide(openPortals, newPortals, func(p *portal.Plugin) core.Portals { return p }), plugin(func(p *portal.Plugin) *portal.Plugin { return p })),
 		plugin(metrics.New),
+		fx.Invoke(serveMetrics),
 		fx.Options(
 			fx.Provide(openGrants, newProxy, func(p *proxyplugin.Plugin) (mcp.Approvers, panel.Admins) { return p, p }),
 			plugin(func(p *proxyplugin.Plugin) *proxyplugin.Plugin { return p }),
@@ -188,6 +193,151 @@ func openRequests() (*mcp.Store, error) {
 	return mcp.OpenStore(filepath.Join(stateDir, "requests.db"))
 }
 
+func openPortals() (*portal.Store, error) {
+	return portal.OpenStore(filepath.Join(stateDir, "portals.db"))
+}
+
+func newPortals(st *portal.Store, objs *objects.Objects) *portal.Plugin {
+	p := portal.New(portal.Options{
+		Store:   st,
+		Objects: objs,
+		Node:    env("CRADLE_NODE", portal.DefaultNode),
+	})
+	objs.PortalRules = func() (map[string]dns.PortalRules, error) {
+		byPortal, err := st.RulesByPortal("")
+		if err != nil {
+			return nil, err
+		}
+		out := make(map[string]dns.PortalRules, len(byPortal))
+		for name, r := range byPortal {
+			out[name] = dns.PortalRules{Allow: r.Allow, Deny: r.Deny}
+		}
+		return out, nil
+	}
+	p.SetHooks(portalHooks(st, objs, egress.TenantCtrlSocket))
+	return p
+}
+
+// portalHooks connects the portals to each tenant's cradle-egress@, whose
+// control socket is at socket(tenant).
+func portalHooks(st *portal.Store, objs *objects.Objects, socket func(tenant string) string) (portal.SyncFunc, portal.DrainFunc) {
+	node := env("CRADLE_NODE", portal.DefaultNode)
+	sync := func(ctx context.Context, tenant string) error {
+		if err := objs.WriteZones(); err != nil {
+			return err
+		}
+		cur, err := objs.Load()
+		if err != nil {
+			return err
+		}
+		var errs []error
+		for name := range cur.Config.Portals {
+			if conf.TenantOf(name) != tenant {
+				continue
+			}
+			pairs, err := st.ActiveAllowedIPs(name, node)
+			if err != nil {
+				return err
+			}
+			err = egress.Sync(ctx, socket(tenant), name, pairs)
+			if errors.Is(err, egress.ErrNotRunning) {
+				return nil
+			}
+			errs = append(errs, err)
+		}
+		return errors.Join(errs...)
+	}
+	drain := func(ctx context.Context, tenant, ack string) (portal.DrainBatch, error) {
+		return egress.Drain(ctx, socket(tenant), ack)
+	}
+	return sync, drain
+}
+
+type portalScraper struct {
+	objs  core.Objects
+	store *portal.Store
+	node  string
+}
+
+func (s portalScraper) ScrapePortals(ctx context.Context) ([]metrics.PortalPromMetrics, error) {
+	st, err := s.objs.Load()
+	if err != nil {
+		return nil, err
+	}
+	rulesByPortal, err := s.store.RulesByPortal("")
+	if err != nil {
+		return nil, err
+	}
+	tenantSnaps := map[string]egress.MetricsSnapshot{}
+	for _, tenant := range st.Config.RouterTenants() {
+		if snap, err := egress.ScrapeMetrics(ctx, egress.TenantCtrlSocket(tenant)); err == nil {
+			tenantSnaps[tenant] = snap
+		}
+	}
+	var out []metrics.PortalPromMetrics
+	for name := range st.Config.Portals {
+		tenant := conf.TenantOf(name)
+		r := rulesByPortal[name]
+		pm := tenantSnaps[tenant].Portals[name]
+		out = append(out, metrics.PortalPromMetrics{
+			Tenant:             tenant,
+			Portal:             conf.NameOf(name),
+			Node:               s.node,
+			AllowRules:         len(r.Allow),
+			DenyRules:          len(r.Deny),
+			Lookups:            pm.Lookups,
+			UnresolvedPackets:  pm.UnresolvedPackets,
+			CardinalityDropped: pm.CardinalityDropped,
+			DNSDurationBuckets: egress.DNSDurationBuckets,
+			DNSDurationCounts:  pm.DNSDurationCounts,
+			DNSDurationSum:     pm.DNSDurationSum,
+			DNSDurationTotal:   pm.DNSDurationTotal,
+		})
+	}
+	return out, nil
+}
+
+type metricsIn struct {
+	fx.In
+
+	LC      fx.Lifecycle
+	Options daemonOptions
+	Objects core.Objects
+	Boxes   core.Boxes
+	Portals *portal.Store `optional:"true"`
+}
+
+func serveMetrics(in metricsIn) error {
+	if in.Options.MetricsAddr == "" {
+		return nil
+	}
+	ln, err := net.Listen("tcp", in.Options.MetricsAddr)
+	if err != nil {
+		return fmt.Errorf("metrics listen %s: %w", in.Options.MetricsAddr, err)
+	}
+	node := env("CRADLE_NODE", portal.DefaultNode)
+	var scraper metrics.PortalMetricSource
+	if in.Portals != nil {
+		scraper = portalScraper{objs: in.Objects, store: in.Portals, node: node}
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/metrics", metrics.PrometheusHandler(in.Boxes, scraper, node))
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	in.LC.Append(fx.Hook{
+		OnStart: func(context.Context) error {
+			go func() {
+				if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+					slog.Error("metrics server", "error", err)
+				}
+			}()
+			slog.Info("serving prometheus metrics", "addr", in.Options.MetricsAddr)
+			return nil
+		},
+		OnStop: func(ctx context.Context) error { return srv.Shutdown(ctx) },
+	})
+	return nil
+}
+
 func newSecrets(objs core.Objects, services core.Services) *secret.Plugin {
 	return secret.New(secret.Store{Dir: conf.SecretsDir}, objs, services, serviceTypes...)
 }
@@ -270,13 +420,14 @@ type panelIn struct {
 	Firewall core.Firewall
 	Services core.Services
 	Boxes    core.Boxes
+	Portals  core.Portals      `optional:"true"`
 	Admins   panel.Admins      `optional:"true"`
 	Secrets  panel.Secrets     `optional:"true"`
 	Creds    panel.Credentials `optional:"true"`
 }
 
 func newPanel(in panelIn) *panel.Plugin {
-	return panel.New(in.Objects, in.Firewall, in.Services, in.Boxes, in.Admins, in.Secrets, in.Creds, serviceTypes...)
+	return panel.New(in.Objects, in.Firewall, in.Services, in.Boxes, in.Admins, in.Secrets, in.Creds, serviceTypes...).WithPortals(in.Portals)
 }
 
 type exportIn struct {

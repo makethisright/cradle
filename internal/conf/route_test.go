@@ -49,8 +49,13 @@ func TestRouteFileErrors(t *testing.T) {
 		{"x.network", "[Network]\nRoute=direct.cyac.internal service:direct\n", "can't lead to service direct"},
 		{"x.network", "[Network]\nRoute=cyac.internal service:nanogpt\n", "can't lead to service nanogpt"},
 		{"x.network", "[Network]\nRoute=nanogpt.acme.cyac.internal service:nanogpt\n", "can't lead to service nanogpt"},
-		{"x.network", "[Network]\nRoute=default service:direct\nEgress=drop\n", "want audit or enforce"},
-		{"x.network", "[Network]\nEgress=enforce\n", "Egress=enforce: needs a Route="},
+		{"x.network", "[Network]\nRoute=default service:direct\nEgress=enforce\n", "unknown key Egress="},
+		{"x.network", "[Network]\nRoute=a.com portal:web\n", "only a default route can lead to a portal"},
+		{"x.network", "[Network]\nRoute=default portal:gone\n", "portal gone: not usable"},
+		{"x.portal", "[Portal]\nMode=drop\n", "want audit or enforce"},
+		{"x.portal", "[Portal]\nRoute=a.com service:direct\n", "a portal only has a default route"},
+		{"x.portal", "[Portal]\nRoute=default portal:other\n", "a portal route must lead to an exit service"},
+		{"x.portal", "[Portal]\nRoute=default service:nanogpt\n", "not an exit"},
 		{"x.service", "[Service]\nImage=i\nUnit=x.service\n", "unknown key Image="},
 		{"x.service", "[Service]\n", "needs Type= or Unit="},
 		{"x.service", "[Service]\nType=nope\n", "unknown type"},
@@ -78,6 +83,28 @@ func TestRouteFileErrors(t *testing.T) {
 			})
 			if len(errs) != 1 || !strings.Contains(errs[tc.file], tc.want) {
 				t.Errorf("problems %v, want only %s containing %q", errs, tc.file, tc.want)
+			}
+		})
+	}
+}
+
+// A portal without its exit takes down what routes to it.
+func TestPortalWithoutExit(t *testing.T) {
+	for name, exit := range map[string]string{"missing": "", "broken": "[Service]\n", "not an exit": injector} {
+		t.Run(name, func(t *testing.T) {
+			files := map[string]string{
+				"x.service":   "[Service]\nUnit=x.service\nRoute=default portal:p\n",
+				"p.portal":    "[Portal]\nRoute=default service:out\n",
+				"web.network": "[Network]\nRoute=default portal:p\n",
+			}
+			if exit != "" {
+				files["out.service"] = exit
+			}
+			_, errs := load(t, files)
+			for _, file := range []string{"x.service", "p.portal", "web.network"} {
+				if errs[file] == "" {
+					t.Errorf("%s has no problem: %v", file, errs)
+				}
 			}
 		})
 	}
@@ -153,7 +180,7 @@ func TestAttach(t *testing.T) {
 		{attach("tor", "GITHUB.com", false), "", "default service:direct, github.com service:tor, gitlab.com service:vpn"},
 		{attach("vpn", "default", true), "", "default service:vpn, github.com service:tor, gitlab.com service:vpn"},
 		{attach("vpn", "nodots", false), "want a full DNS name or default", ""},
-		{attach("no.pe", "a.com", false), "want <name>|default service:<name>", ""},
+		{attach("no.pe", "a.com", false), "want service:<name> or portal:<name>", ""},
 		{detach("vpn", "gitlab.com github.com"), "network dev has no route github.com service:vpn", ""},
 		{detach("vpn", "default"), "", "github.com service:tor, gitlab.com service:vpn"},
 		{detach("vpn", ""), "", "github.com service:tor"},
@@ -171,20 +198,6 @@ func TestAttach(t *testing.T) {
 		if step.err == "" && err != nil || step.err != "" && (err == nil || !strings.Contains(err.Error(), step.err)) {
 			t.Errorf("got %v, want %q", err, step.err)
 		}
-	}
-
-	// Detaching the last route of a network clears Egress= so the sealed
-	// network remains valid.
-	en := Object{Kind: KindNetwork, Name: "dev", Settings: []Setting{
-		{Key: "Route", Value: "a.com service:vpn"},
-		{Key: "Route", Value: "b.com service:vpn"},
-		{Key: "Egress", Value: "enforce"},
-	}}
-	if err := en.Detach("vpn", []string{"a.com"}); err != nil || len(en.Get("Egress")) != 1 {
-		t.Fatalf("partial detach: err=%v egress=%q", err, en.Get("Egress"))
-	}
-	if err := en.Detach("vpn", []string{"b.com"}); err != nil || len(en.Get("Egress")) != 0 {
-		t.Fatalf("last detach: err=%v egress=%q", err, en.Get("Egress"))
 	}
 }
 
@@ -207,7 +220,7 @@ func TestRouteName(t *testing.T) {
 // The daemon sends a Config to `cradle run` as JSON.
 func TestConfigJSON(t *testing.T) {
 	c, _ := load(t, map[string]string{"dev.network": dev, "nanogpt.service": injector, "mullvad.service": tunnel, "a.box": bx})
-	c.VIPs = map[Route]netip.Addr{{"github.com", "mullvad"}: VIPAddr(1)}
+	c.VIPs = map[Route]netip.Addr{{"github.com", KindService, "mullvad"}: VIPAddr(1)}
 	data, err := json.Marshal(c)
 	if err != nil {
 		t.Fatal(err)

@@ -15,7 +15,7 @@ Previously, `Egress=audit|enforce` lived on `network`, where it did nothing usef
 - Record **who** made every rule or mode decision, **via what** (panel, CLI, future decision model, future MCP), and **why**, in both current rule context and an append-only audit log.
 - Expose one clean Decision & Observation API so a human in the panel, the CLI, a future decision model, and later MCP all inspect the exact same traffic and make the exact same judgement calls.
 
-Not in v1: MCP retargeting onto portals (kept API-ready; separate follow-up), automated decision model implementation (kept API-ready; sits directly on the Decision API), HTTPS/SNI interception, IP/CIDR allow rules (direct-IP attempts are observed and shown; IP rules can be added to `portal.rules` later without schema changes), chaining portal-to-portal, or IPv6.
+Not in v1: MCP retargeting onto portals (kept API-ready; separate follow-up), automated decision model implementation (kept API-ready; sits directly on the Decision API), HTTPS/SNI interception, IP/CIDR allow rules (direct-IP attempts are observed and shown; IP rules can be added to `rules` later without schema changes), chaining portal-to-portal, or IPv6.
 
 ## Graph model
 
@@ -58,14 +58,14 @@ Route=default portal:web-egress
 | `network`, `service` | `Route=default portal:<name>` | Sends unmatched traffic through `<name>` in the same tenant. |
 
 `cradle` must reject:
-- `Egress=` on `network` (removed);
+- `Egress=` on `network` (removed). When the daemon opens a database that has one, it moves the network's `default` route behind a new portal `<network>-egress` with that mode. With `enforce`, the portal refuses every domain until rules allow it;
 - `Mode=` on `portal` other than `audit` or `enforce`;
 - a named (non-`default`) route targeting a `portal`;
 - a `portal` route with a name other than `default`, or targeting a non-exit service or another portal;
 - a route targeting a `portal` that does not exist in the same tenant;
 - removing a `portal` while a `network` or `service` still routes to it.
 
-Domain allow/deny rules are **not** stored as `settings` key-value lines on the `portal` object: they have per-rule audit context (`reason`, `decided_by`, `decided_via`, `meta`) and may number in the hundreds, so they live in `portal.rules` in PostgreSQL alongside `portal.audit_log`. Removing a portal deletes its `portal.rules` (while preserving or optionally pruning `portal.audit_log`—see [Database schema](#database-schema-portal-schema)).
+Domain allow/deny rules are **not** stored as `settings` key-value lines on the `portal` object: they have per-rule audit context (`reason`, `decided_by`, `decided_via`, `meta`) and may number in the hundreds, so they live in dedicated `portal` tables (`/var/lib/cradle/portals.db` in SQLite for now, designed for a clean future swap to [PostgreSQL](postgres.md)). Removing a portal deletes its rules, observed traffic, and DNS cache (while retaining its audit log—see [Database schema](#database-schema-varlibcradleportalsdb)).
 
 ### Leases
 
@@ -144,7 +144,7 @@ When a query arrives from a client whose fallback is `portal`:
      - Lower any TTL > **12 hours** to 12 hours.
      - Extract all public IPv4 addresses from `A` records and `HTTPS`/`SVCB` `ipv4hint` parameters (including across CNAME chains; max **64** addresses, matching previous limits).
      - Synchronously call `cradle-egress` over the `OpenFile=` socket with `{portal, from_ip, domain, qtype, verdict, addresses}`.
-     - `cradle-egress` adds `(from_ip, addr)` to `@p<idx>_allowed` (if `verdict == "allowed"`) or `@p<idx>_audited` (if `verdict == "audited"`) via netlink (~50 µs), and queues the telemetry + `dns_cache` upsert for async PostgreSQL flush.
+     - `cradle-egress` adds `(from_ip, addr)` to `@p<idx>_allowed` (if `verdict == "allowed"`) or `@p<idx>_audited` (if `verdict == "audited"`) via netlink (~50 µs), and records the rollup + `dns_cache` entry in its bounded in-memory buffer for the daemon to drain.
      - If the netlink write fails (or >64 addresses) and `mode == "enforce"`, return `SERVFAIL`; in `audit` mode, log and return the answer.
 
 ### 2. Router (`cradle-router@<tenant>`)
@@ -186,101 +186,101 @@ If the portal has no exit configured yet, `chain portal-<idx>` records unresolve
 
 - **Router reloads preserve sets and open connections**: `ReloadRouter` replaces rules by flushing chains (and creating/deleting sets only for added/removed portals) in one atomic `nft -f -` transaction instead of `flush table inet router`.
 - **Seamless `audit` → `enforce`**:
-  - When rules or `Mode=` change, the daemon commits to PostgreSQL, writes `/run/cradle-dns/<tenant>.json`, reloads the router if `Mode=` or exit changed, and sends a `sync` command on `/run/cradle-egress/<tenant>/sock`.
-  - `cradle-egress` computes the exact set of active `(client_ip, ip)` pairs from `portal.dns_cache` (plus its unflushed in-memory cache) whose `domain` matches an `allow` rule under the portal's new ruleset, and reconciles `@p<idx>_allowed` atomically:
+  - When rules or `Mode=` change, the daemon commits to `/var/lib/cradle/portals.db`, writes `/run/cradle-dns/<tenant>.json`, reloads the router if `Mode=` or exit changed, and sends a `sync` command on `/run/cradle-egress/<tenant>/sock` (after draining any pending `dns_cache` entries from the helper).
+  - The daemon computes the exact set of active `(client_ip, ip)` pairs from `dns_cache` whose `domain` matches an `allow` rule under the portal's new ruleset and sends them in the `sync` call so `cradle-egress` reconciles `@p<idx>_allowed` atomically:
     - Newly allowed domains from the audit window are **immediately seeded** into `@p<idx>_allowed`—running workloads with cached DNS keep working without waiting for TTL expiry.
     - Non-allowed domains from the audit window were only in `@p<idx>_audited`, which is gone in `enforce` mode—new connections to them are **immediately blocked**.
     - Revoked domains (moved from `allow` to `deny` or cleared) have their IPs **immediately removed** from `@p<idx>_allowed` (unless another still-allowed domain currently maps to the same IP).
-- **Router restart**: on startup, `cradle-egress@<tenant>` loads unexpired rows from `portal.dns_cache` for its `(tenant, node)` and hydrates `@p<idx>_allowed` for every portal in the tenant.
-- **Process confinement**: `cradle-egress@<tenant>` moves from the host network namespace into `cradle-rt-<tenant>` (same as `cradle-map@<tenant>`), running as static unprivileged user `cradle-egress` with `CAP_NET_ADMIN` scoped strictly to the tenant's router netns.
+- **Router restart**: when `cradle-egress@<tenant>` starts (or the daemon sees a restarted helper), the daemon pushes the unexpired allowed `(client_ip, ip)` entries from `dns_cache` for that tenant to hydrate `@p<idx>_allowed`.
+- **Process confinement**: `cradle-egress@<tenant>` moves from the host network namespace into `cradle-rt-<tenant>` (same as `cradle-map@<tenant>`), keeping `DynamicUser=yes` with `CAP_NET_ADMIN` scoped strictly to the tenant's router netns. It never opens SQLite directly; `cradle daemon` (root) is the single writer to `/var/lib/cradle/portals.db` and periodically drains batched rollups and `dns_cache` deltas over `/run/cradle-egress/<tenant>/sock` (~1–2 s, plus on-demand before panel queries or mode flips). If the daemon restarts, `cradle-egress` keeps enforcing and buffering in memory until the daemon resumes draining.
 
-## Database schema (`portal` schema)
+## Database schema (`/var/lib/cradle/portals.db`)
 
-See [PostgreSQL Storage](postgres.md) for connection, roles, and migrations.
+Stored in SQLite via `internal/sqlite` (root, mode **0600**, single daemon writer), matching `state.db`, `tokens.db`, and `requests.db`. Tables keep the same shape—including `node` (default `'local'`)—and stay behind the storage-agnostic `core.Portals` interface so moving to [PostgreSQL](postgres.md) later is a store-layer swap.
 
 ```sql
 -- Current effective rules per portal, with latest decision context.
-CREATE TABLE portal.rules (
+CREATE TABLE rules (
 	portal      TEXT NOT NULL,  -- full portal name (<name> or <name>.<tenant>)
 	pattern     TEXT NOT NULL,  -- exact domain or '*.example.com'
 	action      TEXT NOT NULL CHECK (action IN ('allow', 'deny')),
 	reason      TEXT NOT NULL DEFAULT '',
 	decided_by  TEXT NOT NULL,  -- e.g. 'oidc:alice@example.com', 'token:3', 'host', 'model:...'
 	decided_via TEXT NOT NULL,  -- e.g. 'panel', 'panel:bulk-allow', 'cli', 'model', 'mcp'
-	created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
-	updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
-	meta        JSONB NOT NULL DEFAULT '{}'::jsonb,
+	created_at  INTEGER NOT NULL, -- unix seconds
+	updated_at  INTEGER NOT NULL,
+	meta        TEXT NOT NULL DEFAULT '{}', -- JSON object
 	PRIMARY KEY (portal, pattern)
-);
+) STRICT;
 
 -- Immutable append-only audit trail of every rule decision and mode change.
-CREATE TABLE portal.audit_log (
-	id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-	occurred_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+CREATE TABLE audit_log (
+	id          INTEGER PRIMARY KEY AUTOINCREMENT,
+	occurred_at INTEGER NOT NULL,
 	portal      TEXT NOT NULL,
 	event_type  TEXT NOT NULL CHECK (event_type IN ('rule_set', 'rule_cleared', 'bulk_allow', 'mode_changed', 'portal_removed')),
-	pattern     TEXT,           -- NULL for mode_changed or bulk_allow summary
+	pattern     TEXT,           -- NULL for mode_changed, bulk_allow summary, or portal_removed
 	old_value   TEXT,           -- previous action or mode; NULL if undecided
 	new_value   TEXT,           -- new action or mode; NULL if cleared
 	actor       TEXT NOT NULL,
 	source      TEXT NOT NULL,
 	reason      TEXT NOT NULL DEFAULT '',
-	meta        JSONB NOT NULL DEFAULT '{}'::jsonb
-);
-CREATE INDEX audit_log_portal_time_idx ON portal.audit_log (portal, occurred_at DESC);
+	meta        TEXT NOT NULL DEFAULT '{}'
+) STRICT;
+CREATE INDEX audit_log_portal_time_idx ON audit_log (portal, occurred_at DESC, id DESC);
 
 -- Unified traffic rollups powering the panel (both resolved domains and direct-IP bypasses).
-CREATE TABLE portal.observed (
+CREATE TABLE observed (
 	portal        TEXT NOT NULL,
 	node          TEXT NOT NULL DEFAULT 'local',
 	client        TEXT NOT NULL,  -- 'box:<name>' or 'service:<name>' (full name)
 	kind          TEXT NOT NULL CHECK (kind IN ('domain', 'ip')),
 	target        TEXT NOT NULL,  -- domain name (kind='domain') or IP string (kind='ip')
 	proto         TEXT NOT NULL DEFAULT '', -- '' for domain; 'tcp'/'udp'/'icmp'/... for ip
-	port          INT NOT NULL DEFAULT 0,   -- 0 for domain or protocols without ports
-	first_seen    TIMESTAMPTZ NOT NULL,
-	last_seen     TIMESTAMPTZ NOT NULL,
-	allowed_count BIGINT NOT NULL DEFAULT 0,
-	audited_count BIGINT NOT NULL DEFAULT 0,
-	denied_count  BIGINT NOT NULL DEFAULT 0,
+	port          INTEGER NOT NULL DEFAULT 0, -- 0 for domain or protocols without ports
+	first_seen    INTEGER NOT NULL,
+	last_seen     INTEGER NOT NULL,
+	allowed_count INTEGER NOT NULL DEFAULT 0,
+	audited_count INTEGER NOT NULL DEFAULT 0,
+	denied_count  INTEGER NOT NULL DEFAULT 0,
 	last_verdict  TEXT NOT NULL CHECK (last_verdict IN ('allowed', 'audited', 'denied')),
-	last_ips      INET[] NOT NULL DEFAULT '{}',
+	last_ips      TEXT NOT NULL DEFAULT '[]', -- JSON array of IPv4 strings
 	PRIMARY KEY (portal, node, client, kind, target, proto, port)
-);
-CREATE INDEX observed_portal_last_seen_idx ON portal.observed (portal, last_seen DESC);
-CREATE INDEX observed_portal_target_idx ON portal.observed (portal, kind, target);
+) STRICT;
+CREATE INDEX observed_portal_last_seen_idx ON observed (portal, last_seen DESC);
+CREATE INDEX observed_portal_target_idx ON observed (portal, kind, target);
 
 -- Ephemeral 24h router-state cache for syncing @p<idx>_allowed across reloads,
 -- audit->enforce flips, domain revocations, and router restarts.
-CREATE TABLE portal.dns_cache (
+CREATE TABLE dns_cache (
 	portal     TEXT NOT NULL,
 	node       TEXT NOT NULL DEFAULT 'local',
-	client_ip  INET NOT NULL,
+	client_ip  TEXT NOT NULL,
 	domain     TEXT NOT NULL,
-	ip         INET NOT NULL,
-	expires_at TIMESTAMPTZ NOT NULL,
+	ip         TEXT NOT NULL,
+	expires_at INTEGER NOT NULL,
 	PRIMARY KEY (portal, node, client_ip, domain, ip)
-);
-CREATE INDEX dns_cache_portal_node_exp_idx ON portal.dns_cache (portal, node, expires_at);
+) STRICT;
+CREATE INDEX dns_cache_portal_node_exp_idx ON dns_cache (portal, node, expires_at);
 ```
 
 ### Cardinality limits and retention
 
 A compromised box must not be able to fill disk or make the panel unusable by querying millions of random subdomains:
 
-- **Per-client cardinality cap in `cradle-egress`**: each box/service is capped at **4,096** new distinct observed domains per hour (token bucket + bounded in-memory rollup buffer). Overflow is dropped from `portal.observed` and counted in `cradle_portal_cardinality_dropped_total` without blocking other boxes or slowing DNS.
-- **Retention**: a periodic cleanup job in `cradle daemon` deletes expired rows from `portal.dns_cache` (`expires_at < now()`) and keeps `portal.observed` rollups bounded (configurable; default **30 days** since `last_seen` for undecided entries, never auto-pruning entries backed by an active rule).
-- **Portal removal**: `portal.rules`, `portal.observed`, and `portal.dns_cache` rows for a removed portal are deleted; `portal.audit_log` rows are retained for compliance/forensics (with a `portal_removed` audit entry, or pruned explicitly).
+- **Per-client cardinality cap in `cradle-egress`**: each box/service is capped at **4,096** new distinct observed domains per hour (token bucket + bounded in-memory rollup buffer). Overflow is dropped from `observed` and counted in `cradle_portal_cardinality_dropped_total` without blocking other boxes or slowing DNS.
+- **Retention**: a periodic cleanup job in `cradle daemon` deletes expired rows from `dns_cache` (`expires_at < now`) and keeps `observed` rollups bounded (configurable; default **30 days** since `last_seen` for undecided entries, never auto-pruning entries backed by an active rule).
+- **Portal removal**: `rules`, `observed`, and `dns_cache` rows for a removed portal are deleted; `audit_log` rows are retained for compliance/forensics (with a `portal_removed` audit entry, or pruned explicitly).
 
 ## Observability: metrics and event logs
 
-PostgreSQL holds only compact OLTP state and deduplicated rollups (`portal.rules`, `portal.audit_log`, `portal.observed`, `portal.dns_cache`). High-volume time-series and raw per-lookup forensic logs use standard observability pipelines instead:
+SQLite holds only compact OLTP state and deduplicated rollups (`rules`, `audit_log`, `observed`, `dns_cache`). High-volume time-series and raw per-lookup forensic logs use standard observability pipelines instead:
 
 ### Prometheus `/metrics` (VictoriaMetrics / Prometheus compatible)
 
 `cradle daemon` exposes a Prometheus text-format `/metrics` endpoint on an optional listen address (`--metrics-addr`, e.g. `127.0.0.1:9100`, configurable via `services.cradle.metrics.listenAddress` in `nix/module.nix`; disabled if unset, zero mandatory TSDB dependency).
 
-Labels stay **strictly low-cardinality** (`tenant`, `portal`, `node`, `box`, `verdict`, `action`)—never unbounded `domain` or `ip` values:
+Labels stay **strictly low-cardinality** (`tenant`, `portal`, `node`, `box`, `disk`, `verdict`, `action`)—never unbounded `domain` or `ip` values:
 
 | Metric | Type | Labels | Meaning |
 | :--- | :--- | :--- | :--- |
@@ -290,10 +290,10 @@ Labels stay **strictly low-cardinality** (`tenant`, `portal`, `node`, `box`, `ve
 | `cradle_portal_rules` | Gauge | `tenant`, `portal`, `action` (`allow`\|`deny`) | Active explicit rule count |
 | `cradle_portal_cardinality_dropped_total` | Counter | `tenant`, `portal`, `node` | Lookups dropped by per-client cardinality caps (flood signal) |
 | `cradle_box_up` | Gauge | `tenant`, `box`, `node` | `1` when box is running and its agent responded recently |
-| `cradle_box_cpu_seconds_total` | Counter | `tenant`, `box`, `node` | Cumulative guest CPU time |
+| `cradle_box_load1` | Gauge | `tenant`, `box`, `node` | 1-minute guest load average |
 | `cradle_box_memory_used_bytes` | Gauge | `tenant`, `box`, `node` | Guest memory in use |
-| `cradle_box_memory_balloon_bytes` | Gauge | `tenant`, `box`, `node` | Current VM memory balloon size |
-| `cradle_box_disk_used_bytes` | Gauge | `tenant`, `box`, `node` | Box disk usage |
+| `cradle_box_memory_total_bytes` | Gauge | `tenant`, `box`, `node` | Total guest memory in bytes |
+| `cradle_box_disk_used_bytes` | Gauge | `tenant`, `box`, `node`, `disk` | Box disk usage |
 
 `cradle-egress@<tenant>` maintains its per-tenant portal counters/histograms in memory and serves them to `cradle daemon` over its existing Unix socket (`/run/cradle-egress/<tenant>/sock`) when scraped, so operators only configure a single scrape target per host.
 
@@ -306,7 +306,7 @@ For full raw per-lookup and per-unresolved-attempt forensics (where unbounded `d
 {"time":"2026-12-28T14:00:07Z","event":"portal_ip","node":"local","tenant":"default","portal":"web-egress","client":"box:web","dest_ip":"203.0.113.7","proto":"tcp","port":443,"verdict":"denied"}
 ```
 
-This integrates directly with VictoriaLogs, Vector, Fluent Bit, Loki, or any journald shipper without adding write amplification or autovacuum pressure to PostgreSQL.
+This integrates directly with VictoriaLogs, Vector, Fluent Bit, Loki, or any journald shipper without adding write amplification to SQLite (or later PostgreSQL).
 
 ## Core API (Panel, CLI, Decision Model, and future MCP)
 
@@ -329,7 +329,7 @@ type Portals interface {
 	AuditLog(ctx context.Context, portal string, limit int, beforeID int64) ([]PortalAuditEntry, error)
 
 	// Decide atomically applies one or more rule changes (allow / deny / clear),
-	// writes portal.audit_log entries, updates DNS zones, and syncs router sets.
+	// writes audit_log entries, updates DNS zones, and syncs router sets.
 	Decide(ctx context.Context, req PortalDecision) error
 
 	// AllowObserved promotes every currently undecided observed domain (optionally
@@ -338,7 +338,7 @@ type Portals interface {
 	AllowObserved(ctx context.Context, req AllowObservedRequest) (AllowObservedResult, error)
 
 	// SetMode switches portal between audit and enforce, recording the change in
-	// portal.audit_log, reloading the router live, and syncing sets.
+	// audit_log, reloading the router live, and syncing sets.
 	SetMode(ctx context.Context, portal, mode string, actor AuditActor) error
 
 	// ClearObserved resets observed traffic counters/history for portal (without
@@ -356,7 +356,7 @@ type AuditActor struct {
 
 ### How a decision model (and later MCP) plugs in
 
-- **Decision model**: subscribes to `LISTEN portal_observed` (emitted on batches containing newly seen or denied domains) or queries `Portals.Observe` for `status = undecided` / recent `denied` entries to get the exact same context a human sees in the panel (domain, boxes, hit counts, first/last seen, existing rules + their `reason`s, audit history), and calls `Portals.Decide` with `Actor: "model:<id>"`, `Source: "model"`, `Reason: "<rationale>"`, and `Meta: {"confidence": ...}`.
+- **Decision model**: queries `Portals.Observe` for `status = undecided` / recent `denied` entries (or subscribes to an in-process notification channel, later backed by PostgreSQL `LISTEN`) to get the exact same context a human sees in the panel (domain, boxes, hit counts, first/last seen, existing rules + their `reason`s, audit history), and calls `Portals.Decide` with `Actor: "model:<id>"`, `Source: "model"`, `Reason: "<rationale>"`, and `Meta: {"confidence": ...}`.
 - **MCP (future)**: when a box on a network routed through a portal calls `request_access(names, reason)`, the request targets that portal instead of mutating network routes; approving calls `Portals.Decide` with `Source: "mcp"` and `Meta: {"request_id": id, "box": box}`.
 
 ## Admin panel UX
@@ -421,34 +421,34 @@ cradle portal audit web-egress [--limit 50]
 
 - **Domain fronting / shared CDN IPs**: Allowing one domain on a shared CDN IP allows connections to that IP for 24h (same DNS-level boundary as before; only L7 TLS interception can separate names sharing one IP).
 - **DNS tunneling / attacker-controlled DNS**: A box can still encode data in DNS query labels to a domain it is allowed to resolve, or point an allowed domain at any public IP. Private IPs remain blocked both in `cradle-egress` (`render.Public`) and in the router's `forward` chain.
-- **Direct-IP bypasses in `audit` mode**: Recorded in `portal.observed` (`kind='ip'`), counted in `cradle_portal_unresolved_packets_total`, and logged as structured `portal_ip` events so operators see hardcoded IPs and DoH clients before switching to `enforce`.
-- **Untrusted boxes vs. telemetry DB**: Per-client cardinality caps in `cradle-egress` prevent random-subdomain floods from exhausting PostgreSQL disk or memory, and `cradle_egress` has no PostgreSQL permission to read or mutate rules, audit logs, objects, or credentials.
+- **Direct-IP bypasses in `audit` mode**: Recorded in `observed` (`kind='ip'`), counted in `cradle_portal_unresolved_packets_total`, and logged as structured `portal_ip` events so operators see hardcoded IPs and DoH clients before switching to `enforce`.
+- **Untrusted boxes vs. telemetry DB**: Per-client cardinality caps in `cradle-egress` prevent random-subdomain floods from exhausting disk or memory, and `cradle-egress` has no direct database access at all (the daemon validates and drains rollups over `/run/cradle-egress/<tenant>/sock`).
 
 ## Order
 
-Builds directly on [PostgreSQL Storage](postgres.md). Each step is one PR and works on its own:
+Each step is one PR and works on its own:
 
 1. `conf`, `lease`, `core`, `state`, `units`, and CLI: add `KindPortal`, remove `Network.Egress`, support `Route=default portal:<name>` and `portal → exit` routes, remove bridge-port egress rules from `render.Box`.
-2. `portal` PostgreSQL schema (`rules`, `audit_log`, `observed`, `dns_cache`) + `internal/portal` package implementing `core.Portals` + `cradle portal` rule/observed/audit CLI commands.
-3. Router & DNS runtime: `portal-<idx>` chains and sets in `render.Router`/`ReloadRouter`, wildcard/exact rule evaluation in `cradle-dns`, router-netns `cradle-egress` writing batched rollups to PostgreSQL, emitting structured JSON event logs, syncing `@p<idx>_allowed`, and exposing Prometheus `/metrics` (portal + box metrics) via `cradle daemon`.
+2. `internal/portal` plugin + SQLite store (`/var/lib/cradle/portals.db`: `rules`, `audit_log`, `observed`, `dns_cache`) implementing `core.Portals` + `cradle portal` rule/observed/audit CLI commands.
+3. Router & DNS runtime: `portal-<idx>` chains and sets in `render.Router`/`ReloadRouter`, wildcard/exact rule evaluation in `cradle-dns`, router-netns `cradle-egress` emitting structured JSON event logs, exposing drain/sync/metrics over its Unix socket, and `cradle daemon` draining rollups into `portals.db`, syncing `@p<idx>_allowed`, and serving Prometheus `/metrics`.
 4. Admin panel backend + React UI: `portal` graph node, edge wiring, mode toggle, observed/rules/direct-IP/audit views, wildcard helper, and one-click "Allow all observed & Enforce".
 
 ## Acceptance tests
 
-1. **Bypass**: A network routing `default` directly to `service:direct` (or only to internal services, or sealed) produces zero `portal.observed` rows, zero structured portal event logs, and enforces no domain rules. A named route (`nanogpt.cyac.internal` → `service:nanogpt`) on a network that also uses a portal bypasses the portal completely.
-2. **Audit mode**: Unmatched domains resolve and connect normally, are recorded in `portal.observed` (`audited_count`), emit a `portal_dns` structured JSON log (`verdict="audited"`), increment `cradle_portal_lookups_total{verdict="audited"}`, and their resolved IPs land in `portal.dns_cache` and `@p<idx>_audited` (not `@p<idx>_allowed`).
+1. **Bypass**: A network routing `default` directly to `service:direct` (or only to internal services, or sealed) produces zero `observed` rows, zero structured portal event logs, and enforces no domain rules. A named route (`nanogpt.cyac.internal` → `service:nanogpt`) on a network that also uses a portal bypasses the portal completely.
+2. **Audit mode**: Unmatched domains resolve and connect normally, are recorded in `observed` (`audited_count`), emit a `portal_dns` structured JSON log (`verdict="audited"`), increment `cradle_portal_lookups_total{verdict="audited"}`, and their resolved IPs land in `dns_cache` and `@p<idx>_audited` (not `@p<idx>_allowed`).
 3. **Explicit deny in audit mode**: Marking `bad.example.com` as `deny` while the portal is in `audit` mode immediately causes DNS lookups for `bad.example.com` to return `REFUSED`, logs `verdict='denied'`, and excludes `bad.example.com` from `AllowObserved`.
 4. **Rule precedence**: With `allow *.example.com`, `deny ads.example.com`, and `allow ok.ads.example.com`, lookups resolve `api.example.com` (allow), refuse `ads.example.com` (deny), refuse `x.ads.example.com` (if `deny *.ads.example.com`), and resolve `ok.ads.example.com` (exact overrides wildcard). `*.example.com` does not match apex `example.com`.
 5. **Seamless `audit` → `enforce` without box restart**: Run a box in `audit` mode, resolve `allowed.test` and `blocked.test`, call `AllowObserved` for `allowed.test` (or exclude `blocked.test`), and switch to `enforce` without restarting the box:
    - Open connections remain open.
-   - New connections to `allowed.test`'s already-cached IP succeed immediately (seeded from `portal.dns_cache`).
-   - New connections to `blocked.test`'s previously-resolved IP are dropped immediately, and new lookups for `blocked.test` return `REFUSED` and appear in `portal.observed` (`denied_count`).
+   - New connections to `allowed.test`'s already-cached IP succeed immediately (seeded from `dns_cache`).
+   - New connections to `blocked.test`'s previously-resolved IP are dropped immediately, and new lookups for `blocked.test` return `REFUSED` and appear in `observed` (`denied_count`).
 6. **Immediate revocation**: Removing an `allow` rule (or changing it to `deny`) immediately removes its non-shared IPs from `@p<idx>_allowed` so new connections to cached IPs fail without waiting for the 24h timeout.
-7. **Direct-to-IP attempts**: Connecting to an IP not looked up through DNS (TCP, UDP, and ICMP) succeeds and is recorded in `portal.observed` (`kind='ip'`) in `audit` mode, and is dropped and recorded in `enforce` mode.
+7. **Direct-to-IP attempts**: Connecting to an IP not looked up through DNS (TCP, UDP, and ICMP) succeeds and is recorded in `observed` (`kind='ip'`) in `audit` mode, and is dropped and recorded in `enforce` mode.
 8. **Service through a portal**: A `service` routing `default` through a portal is audited and enforced identically to a `network`, with `client='service:<name>'`.
-9. **Router restart resilience**: Restarting `cradle-router@<tenant>` re-hydrates `@p<idx>_allowed` from `portal.dns_cache` so boxes with cached DNS for allowed domains keep connecting.
-10. **PostgreSQL resilience**: Stopping PostgreSQL does not interrupt DNS resolution or nftables enforcement for running boxes; telemetry resumes flushing once PostgreSQL returns.
-11. **Audit trail**: Every `Decide`, `AllowObserved`, and `SetMode` action atomically updates `portal.rules` / `Mode` and appends an immutable `portal.audit_log` entry recording `actor`, `source`, `reason`, `old_value`, `new_value`, and `meta`.
+9. **Router restart resilience**: Restarting `cradle-router@<tenant>` re-hydrates `@p<idx>_allowed` from `dns_cache` so boxes with cached DNS for allowed domains keep connecting.
+10. **Daemon restart resilience**: Stopping `cradle daemon` does not interrupt DNS resolution or nftables enforcement for running boxes; buffered rollups drain into `portals.db` once the daemon restarts.
+11. **Audit trail**: Every `Decide`, `AllowObserved`, and `SetMode` action atomically updates `rules` / `Mode` and appends an immutable `audit_log` entry recording `actor`, `source`, `reason`, `old_value`, `new_value`, and `meta`.
 12. **Flood isolation**: One box querying random subdomains as fast as possible stays within cardinality limits, does not raise another box's p99 DNS latency by more than 20 ms, and does not evict existing rules or unresolved-IP records.
 13. **Panel workflow**: In the admin panel, an admin can create a portal, connect `network → portal → direct`, inspect observed domains, reject one, click "Allow all observed & switch to Enforce", and verify both the updated rules and the audit log.
 14. **Prometheus `/metrics`**: Scraping `/metrics` on `cradle daemon` returns valid Prometheus/OpenMetrics output with box resource metrics and low-cardinality portal counters/histograms, and contains no `domain` or `ip` labels.

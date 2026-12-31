@@ -127,6 +127,7 @@ endpoint's ports, grants and connections to boxes on
 	f.StringArrayVar(&endpoints, "endpoint", nil, "serve exposed ports at <name>=https://<domain>[:<port>]; box b's port p answers at p.b.<domain> (repeatable; the first is the default)")
 	f.StringToStringVar(&d.LinkGroups, "link-group", nil, "let a group, that of the endpoint's proxy, use its socket, as <endpoint>=<group> (repeatable; root only without it)")
 	f.StringVar(&d.Pages, "pages", "", "the endpoint with the page for approving requests and the admin panel on its root domain (none without it)")
+	f.StringVar(&d.MetricsAddr, "metrics-addr", "", "listen address for Prometheus /metrics (e.g. 127.0.0.1:9100; disabled if empty)")
 
 	return []*cobra.Command{daemonCmd, {
 		Use:       "run (start|stop|reload) <kind> <name>",
@@ -345,20 +346,26 @@ func serveMap(tenant, socket string) error {
 	return serveHelper(ctx, socket, h.Handle)
 }
 
-// serveEgress is cradle-egress@<tenant>.service, which runs in the host's netns
-// (see package egress).
+// serveEgress is cradle-egress@<tenant>.service, which runs in the tenant's
+// router netns (see package egress).
 func serveEgress(tenant, socket string) error {
 	if !conf.ValidName(tenant) {
 		return errors.New("usage: cradle egress <tenant> <socket>")
 	}
-	dir := os.Getenv("LOGS_DIRECTORY")
-	if dir == "" {
-		return errors.New("no LOGS_DIRECTORY: it comes from the unit's LogsDirectory=")
-	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
-	h := &egress.Helper{File: dns.Path(dns.Dir, tenant), Tenant: tenant, Sets: &egress.Sets{}, Log: &egress.Log{Dir: dir}}
+	h := &egress.Helper{
+		File:   dns.Path(dns.Dir, tenant),
+		Tenant: tenant,
+		Node:   env("CRADLE_NODE", "local"),
+		Sets:   &egress.Sets{},
+	}
 	go h.Collect(ctx)
+	go func() {
+		if err := egress.ServeControl(ctx, egress.CtrlSocket(socket), h); err != nil {
+			log.Printf("egress control socket: %v", err)
+		}
+	}()
 	return serveHelper(ctx, socket, h.Handle)
 }
 

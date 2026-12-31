@@ -44,8 +44,9 @@ var settings = map[string][]setting{
 		{flag: "root", key: "Root", usage: "keep or replace the disk when the image changes", oneOf: []string{"keep", "replace"}},
 		{flag: "autostart", key: "Autostart", usage: "start it with the host", yes: "yes"},
 	},
-	conf.KindNetwork: {
-		{flag: "egress", key: "Egress", usage: "only record connections to addresses that a box didn't look up (audit, the default), or also drop them (enforce)", oneOf: []string{conf.Audit, conf.Enforce}},
+	conf.KindNetwork: {},
+	conf.KindPortal: {
+		{flag: "mode", key: "Mode", usage: "only record unmatched traffic (audit, the default), or reject unmatched traffic by default (enforce)", oneOf: []string{conf.Audit, conf.Enforce}},
 	},
 	conf.KindService: append(typeSettings(serviceTypes),
 		setting{flag: "unit", key: "Unit", usage: "a systemd service of your own to run in its network namespace", many: true},
@@ -362,13 +363,13 @@ credentials and the grants for all of it stay, unless --purge is given.`
 
 	network := &cobra.Command{Use: "network", GroupID: "network", Short: "Manage networks"}
 	network.AddCommand(
-		lsCmd(conf.KindNetwork, "network", "EGRESS\tROUTES", "Egress", "Route"),
+		lsCmd(conf.KindNetwork, "network", "ROUTES", "Route"),
 		newCmd(conf.KindNetwork, "network", nil, nil),
 		setCmd(conf.KindNetwork, "network"),
 		showCmd(conf.KindNetwork, "network"),
 		rmCmd(conf.KindNetwork, "network"),
 	)
-	return append(cmds, network, serviceCmd(), attachCmd(), detachCmd(), tenantCmd())
+	return append(cmds, network, serviceCmd(), portalCmd(), attachCmd(), detachCmd(), tenantCmd())
 }
 
 // routeClient is the kind and name of the object whose routes attach and
@@ -376,6 +377,9 @@ credentials and the grants for all of it stay, unless --purge is given.`
 func routeClient(arg string) (kind, name string) {
 	if s, ok := strings.CutPrefix(arg, "service:"); ok {
 		return conf.KindService, s
+	}
+	if p, ok := strings.CutPrefix(arg, "portal:"); ok {
+		return conf.KindPortal, p
 	}
 	return conf.KindNetwork, arg
 }

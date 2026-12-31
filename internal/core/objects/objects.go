@@ -4,6 +4,7 @@
 package objects
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -25,13 +26,14 @@ import (
 
 // Objects is core.Objects.
 type Objects struct {
-	State     *state.Store
-	Run       *run.Runner // to see what runs, and destroy disks
-	Units     string      // where the units go: units.Dir
-	Zones     string      // where the resolvers' zones go: dns.Dir
-	Cradle    string      // the binary that the units run
-	Systemctl units.Systemctl
-	States    func(units ...string) ([]string, error) // units.States
+	State       *state.Store
+	Run         *run.Runner // to see what runs, and destroy disks
+	Units       string      // where the units go: units.Dir
+	Zones       string      // where the resolvers' zones go: dns.Dir
+	Cradle      string      // the binary that the units run
+	Systemctl   units.Systemctl
+	States      func(units ...string) ([]string, error) // units.States
+	PortalRules func() (map[string]dns.PortalRules, error)
 
 	observers []core.Observer
 
@@ -154,16 +156,45 @@ func (o *Objects) Sync() error {
 	for _, p := range st.Problems {
 		slog.Warn("can't be used", "object", conf.Label(p.Kind, p.Name), "error", p.Err)
 	}
+	migratedTenants, enforceNetworks := o.State.MigratedEgress()
+	restartRouters := map[string]bool{}
+	for _, tenant := range migratedTenants {
+		restartRouters[tenant] = true
+	}
+	for _, tenant := range st.Config.RouterTenants() {
+		data, err := os.ReadFile(filepath.Join(o.Units, units.Name("egress", tenant)))
+		if err == nil && !bytes.Contains(data, []byte("NetworkNamespacePath=")) {
+			restartRouters[tenant] = true
+		}
+	}
 	o.reloadDue = true // the last daemon may have stopped before it did
 	if err := o.writeUnits(st); err != nil {
 		return err
 	}
-	if err := dns.Write(st.Config, o.Zones); err != nil {
+	if err := o.writeZones(st.Config); err != nil {
 		return err
 	}
 	if err := o.changed(&core.Event{Before: st, After: st}); err != nil { // boxes may have a new address
 		return err
 	}
+	var restart []string
+	for _, tenant := range slices.Sorted(maps.Keys(restartRouters)) {
+		if o.Run.Started(conf.KindRouter, tenant) {
+			restart = append(restart, units.Name(conf.KindRouter, tenant))
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(st.Config.Boxes)) {
+		if slices.Contains(enforceNetworks, st.Config.Boxes[name].Network) && o.Run.Started(conf.KindBox, name) {
+			restart = append(restart, units.Name(conf.KindBox, name))
+		}
+	}
+	if len(restart) > 0 {
+		slog.Warn("restarting units after egress portal upgrade", "units", restart)
+		if err := o.Systemctl(append([]string{"restart", "--no-block"}, restart...)...); err != nil {
+			return err
+		}
+	}
+	o.State.ClearMigratedEgress()
 
 	started := filepath.Join(o.Run.Dir, "target-started") // on /run, so gone after a boot
 	if _, err := os.Stat(started); !errors.Is(err, os.ErrNotExist) {
@@ -224,7 +255,7 @@ func (o *Objects) apply(ev *core.Event) error {
 	if err := o.writeUnits(ev.After); err != nil {
 		return err
 	}
-	if err := dns.Write(after, o.Zones); err != nil {
+	if err := o.writeZones(after); err != nil {
 		return err
 	}
 	var errs []error
@@ -245,6 +276,29 @@ func (o *Objects) apply(ev *core.Event) error {
 		update(conf.KindService, name, o.updateService)
 	}
 	return errors.Join(errs...)
+}
+
+// WriteZones rewrites all router DNS zone files with the latest state and
+// portal rules.
+func (o *Objects) WriteZones() error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	st, err := o.State.Load()
+	if err != nil {
+		return err
+	}
+	return o.writeZones(st.Config)
+}
+
+func (o *Objects) writeZones(c *conf.Config) error {
+	var rules map[string]dns.PortalRules
+	if o.PortalRules != nil {
+		var err error
+		if rules, err = o.PortalRules(); err != nil {
+			return err
+		}
+	}
+	return dns.Write(c, o.Zones, rules)
 }
 
 // updateRouter gives tenant's router its new routes, or starts it if a

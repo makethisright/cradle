@@ -284,11 +284,7 @@ func Box(c *conf.Config, b *conf.Box) Plan {
 	port := Port(b)
 	p.ip("", "tuntap", "add", "dev", port, "mode", "tap")
 	p.attach(port, bridge(n))
-	if n.Sealed() {
-		p.nft("bridge", BoxTable(b.Name), pinTable(pin(port, b.Address), ""))
-	} else {
-		p.nft("bridge", BoxTable(b.Name), egress(n)+pinTable(pin(port, b.Address), fmt.Sprintf("\t\tiifname %q ether type ip jump egress\n", port)))
-	}
+	p.nft("bridge", BoxTable(b.Name), pinTable(pin(port, b.Address), ""))
 	p.nft("inet", "cradle-box-"+b.Name, detached(port))
 	p.down("ip", "link", "del", port)
 	return p

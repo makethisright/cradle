@@ -1,15 +1,19 @@
 package objects
 
 import (
+	"database/sql"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/makethisright/cradle/internal/conf"
 	"github.com/makethisright/cradle/internal/core"
 	"github.com/makethisright/cradle/internal/run"
 	"github.com/makethisright/cradle/internal/state"
+	"github.com/makethisright/cradle/internal/units"
 )
 
 func testObjects(t *testing.T) *Objects {
@@ -90,5 +94,135 @@ func TestUpdate(t *testing.T) {
 	})
 	if err != nil || tries != 2 || !lab(before) || after.Config.Networks["dev"] == nil {
 		t.Errorf("%d tries, %+v, %+v, %v", tries, before, after, err)
+	}
+}
+
+func TestSyncRestartsPrePortalEgress(t *testing.T) {
+	o := testObjects(t)
+	var calls []string
+	o.Systemctl = func(args ...string) error {
+		calls = append(calls, strings.Join(args, " "))
+		return nil
+	}
+	if _, err := o.Apply(core.Change{
+		AddTenants: []string{"acme"},
+		Put: []conf.Object{{
+			Kind:     conf.KindNetwork,
+			Name:     "dev.acme",
+			Settings: []conf.Setting{{Key: "Route", Value: "default service:direct"}},
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a pre-portal cradle-egress@acme.service lacking NetworkNamespacePath=.
+	if err := os.WriteFile(filepath.Join(o.Units, units.Name("egress", "acme")), []byte("[Service]\nExecStart=/bin/cradle egress acme\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(o.Run.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"acme.router.json", "target-started"} {
+		if err := os.WriteFile(filepath.Join(o.Run.Dir, f), []byte("[]"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	calls = nil
+	if err := o.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	if want := "restart --no-block cradle-router@acme.service"; !slices.Contains(calls, want) {
+		t.Errorf("first Sync calls = %q, want %q", calls, want)
+	}
+
+	calls = nil
+	if err := o.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range calls {
+		if strings.HasPrefix(c, "restart ") {
+			t.Errorf("second Sync unexpectedly restarted: %q", calls)
+		}
+	}
+}
+
+func TestSyncRestartsMigratedEnforce(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "state.db")
+	st, err := state.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Tx(func(tx *sql.Tx) error {
+		for _, q := range []string{
+			`INSERT INTO tenants (name) VALUES ('acme')`,
+			`INSERT INTO objects (kind, name, tenant) VALUES
+				('network', 'strict.acme', 'acme'),
+				('network', 'audited.acme', 'acme'),
+				('box', 'running.acme', 'acme'),
+				('box', 'stopped.acme', 'acme'),
+				('box', 'other.acme', 'acme')`,
+			`INSERT INTO settings (kind, name, position, key, value) VALUES
+				('network', 'strict.acme', 0, 'Route', 'default service:direct'),
+				('network', 'strict.acme', 1, 'Egress', 'enforce'),
+				('network', 'audited.acme', 0, 'Route', 'default service:direct'),
+				('network', 'audited.acme', 1, 'Egress', 'audit'),
+				('box', 'running.acme', 0, 'Image', 'i'),
+				('box', 'running.acme', 1, 'Network', 'strict'),
+				('box', 'stopped.acme', 0, 'Image', 'i'),
+				('box', 'stopped.acme', 1, 'Network', 'strict'),
+				('box', 'other.acme', 0, 'Image', 'i'),
+				('box', 'other.acme', 1, 'Network', 'audited')`,
+		} {
+			if _, err := tx.Exec(q); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+
+	st, err = state.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+
+	var calls []string
+	o := &Objects{
+		State: st, Run: &run.Runner{State: dir, Dir: filepath.Join(dir, "run")},
+		Units: filepath.Join(dir, "units"), Zones: filepath.Join(dir, "zones"), Cradle: "/bin/cradle",
+		Systemctl: func(args ...string) error {
+			calls = append(calls, strings.Join(args, " "))
+			return nil
+		},
+	}
+	if err := os.MkdirAll(o.Run.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"acme.router.json", "running.acme.box.json", "other.acme.box.json", "target-started"} {
+		if err := os.WriteFile(filepath.Join(o.Run.Dir, f), []byte("[]"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := o.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	want := "restart --no-block cradle-router@acme.service cradle-box@running.acme.service"
+	if !slices.Contains(calls, want) {
+		t.Errorf("first Sync calls = %q, want %q", calls, want)
+	}
+
+	calls = nil
+	if err := o.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range calls {
+		if strings.HasPrefix(c, "restart ") {
+			t.Errorf("second Sync unexpectedly restarted: %q", calls)
+		}
 	}
 }

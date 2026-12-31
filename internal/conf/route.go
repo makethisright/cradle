@@ -17,29 +17,38 @@ const Domain = "cyac.internal"
 // declared or not.
 const DirectService = "direct"
 
-// What Egress= does with connections to addresses that a box didn't look
-// up (see docs/specs/egress-audit.md): both record them, and Enforce also
-// drops them.
+// What a portal's Mode= does with unmatched domains and unresolved IPs
+// (see docs/specs/portals.md): Audit records and permits them; Enforce records
+// and rejects them.
 const (
 	Audit   = "audit"
 	Enforce = "enforce"
 )
 
 // Route sends a DNS name, or everything else if Name is empty, to a
-// service.
+// service or a portal.
 type Route struct {
-	Name    string // lower case, no trailing dot; "" for default
-	Service string // full name (see FullName)
+	Name   string // lower case, no trailing dot; "" for default
+	Kind   string // KindService or KindPortal
+	Target string // full name (see FullName)
 }
 
-// MarshalText is <service>/<name>, so that a Route can be a key in JSON.
-func (r Route) MarshalText() ([]byte, error) { return []byte(r.Service + "/" + r.Name), nil }
+// IsPortal reports whether r leads to a portal.
+func (r Route) IsPortal() bool { return r.Kind == KindPortal }
+
+// IsService reports whether r leads to a service.
+func (r Route) IsService() bool { return r.Kind == "" || r.Kind == KindService }
+
+// MarshalText is <target>/<name>, so that a Route can be a key in JSON.
+// Only named routes (always to services) are used as VIP map keys.
+func (r Route) MarshalText() ([]byte, error) { return []byte(r.Target + "/" + r.Name), nil }
 
 func (r *Route) UnmarshalText(b []byte) error {
 	var ok bool
-	if r.Service, r.Name, ok = strings.Cut(string(b), "/"); !ok {
+	if r.Target, r.Name, ok = strings.Cut(string(b), "/"); !ok {
 		return fmt.Errorf("route %q: want <service>/<name>", b)
 	}
+	r.Kind = KindService
 	return nil
 }
 
@@ -68,24 +77,49 @@ const maxUnitName = 253
 // DefaultRoute is what a Route= for everything else has as its name.
 const DefaultRoute = "default"
 
-// parseRoute reads a Route=. Its Service is a name in the client's tenant.
+// parseTarget splits "<kind>:<name>" or a bare service "<name>".
+func parseTarget(s string) (kind, name string, ok bool) {
+	switch {
+	case strings.HasPrefix(s, KindPortal+":"):
+		name = strings.TrimPrefix(s, KindPortal+":")
+		return KindPortal, name, ValidName(name)
+	case strings.HasPrefix(s, KindService+":"):
+		name = strings.TrimPrefix(s, KindService+":")
+		return KindService, name, ValidName(name)
+	default:
+		return KindService, s, ValidName(s)
+	}
+}
+
+// parseRoute reads a Route=. Its Target is a name in the client's tenant.
 func parseRoute(v string) (Route, error) {
 	words := strings.Fields(v)
 	if len(words) != 2 {
-		return Route{}, bad("Route", v, "want <name>|default service:<name>")
+		return Route{}, bad("Route", v, "want <name>|default service:<name>|portal:<name>")
 	}
-	service, ok := strings.CutPrefix(words[1], "service:")
-	if !ok || !ValidName(service) {
-		return Route{}, bad("Route", v, "want <name>|default service:<name>")
+	var kind, target string
+	switch {
+	case strings.HasPrefix(words[1], KindService+":"):
+		kind, target = KindService, strings.TrimPrefix(words[1], KindService+":")
+	case strings.HasPrefix(words[1], KindPortal+":"):
+		kind, target = KindPortal, strings.TrimPrefix(words[1], KindPortal+":")
+	default:
+		return Route{}, bad("Route", v, "want <name>|default service:<name>|portal:<name>")
+	}
+	if !ValidName(target) {
+		return Route{}, bad("Route", v, "want <name>|default service:<name>|portal:<name>")
 	}
 	if strings.EqualFold(strings.TrimSuffix(words[0], "."), DefaultRoute) {
-		return Route{"", service}, nil
+		return Route{Kind: kind, Target: target}, nil
 	}
 	name, ok := DNSName(words[0])
 	if !ok {
 		return Route{}, bad("Route", v, "want a full DNS name or default")
 	}
-	return Route{name, service}, nil
+	if kind == KindPortal {
+		return Route{}, bad("Route", v, "only a default route can lead to a portal")
+	}
+	return Route{Name: name, Kind: kind, Target: target}, nil
 }
 
 // DNSName is s the way a Route has it, if it is a full DNS name.
@@ -105,13 +139,19 @@ func parseRoutes(f *fields, ref func(string) string) []Route {
 			f.fail(err)
 			continue
 		}
-		routes = append(routes, Route{r.Name, ref(r.Service)})
+		routes = append(routes, Route{Name: r.Name, Kind: r.Kind, Target: ref(r.Target)})
 	}
 	return routes
 }
 
-// setting is r as a Route=, if r.Service is a name in the client's tenant.
-func (r Route) setting() string { return cmp.Or(r.Name, DefaultRoute) + " service:" + r.Service }
+// setting is r as a Route=, if r.Target is a name in the client's tenant.
+func (r Route) setting() string {
+	kind := r.Kind
+	if kind == "" {
+		kind = KindService
+	}
+	return cmp.Or(r.Name, DefaultRoute) + " " + kind + ":" + r.Target
+}
 
 // IsDirect reports whether service o is a direct host-egress service (which has
 // no outbound routes).
@@ -128,10 +168,10 @@ func (s *Service) RouteName() string {
 	return NameOf(s.Name) + "." + Domain
 }
 
-// RouteName is what a route to service o is for unless it says: "default" for
-// an exit, and <name>.cyac.internal for any other service.
+// RouteName is what a route to o is for unless it says: "default" for
+// a portal or an exit service, and <name>.cyac.internal for any other service.
 func (o Object) RouteName(types ...ServiceType) string {
-	if o.IsDirect() || len(o.Get("Exit")) > 0 {
+	if o.Kind == KindPortal || o.IsDirect() || len(o.Get("Exit")) > 0 {
 		return DefaultRoute
 	}
 	if names := o.Get("Type"); len(names) == 1 && slices.ContainsFunc(types, func(t ServiceType) bool { return t.Name == names[0] && t.Exit != "" }) {
@@ -145,19 +185,25 @@ func (o Object) Routes() []Route {
 	var out []Route
 	for _, v := range o.Get("Route") {
 		if r, err := parseRoute(v); err == nil {
-			out = append(out, Route{r.Name, FullName(r.Service, TenantOf(o.Name))})
+			out = append(out, Route{Name: r.Name, Kind: r.Kind, Target: FullName(r.Target, TenantOf(o.Name))})
 		}
 	}
 	return out
 }
 
-// Attach adds a route to service, which is in o's tenant, for each of names,
-// or changes the one that o has. It changes a route for "default", which
-// moves all other traffic, only if replace is set.
-func (o *Object) Attach(service string, names []string, replace bool) error {
+// Attach adds a route to target (service:<name>, portal:<name>, or bare service
+// <name> in o's tenant) for each of names, or changes the one that o has. It
+// changes a route for "default", which moves all other traffic, only if replace
+// is set.
+func (o *Object) Attach(target string, names []string, replace bool) error {
+	kind, name, ok := parseTarget(target)
+	if !ok {
+		return bad("Route", target, "want service:<name> or portal:<name>")
+	}
+	dest := kind + ":" + name
 	values := o.Get("Route")
-	for _, name := range names {
-		r, err := parseRoute(name + " service:" + service)
+	for _, n := range names {
+		r, err := parseRoute(n + " " + dest)
 		if err != nil {
 			return err
 		}
@@ -178,12 +224,17 @@ func (o *Object) Attach(service string, names []string, replace bool) error {
 	return nil
 }
 
-// Detach removes o's routes to service for names, all of which must exist,
-// or all of its routes to service if names is empty.
-func (o *Object) Detach(service string, names []string) error {
+// Detach removes o's routes to target for names, all of which must exist,
+// or all of its routes to target if names is empty.
+func (o *Object) Detach(target string, names []string) error {
+	kind, tname, ok := parseTarget(target)
+	if !ok {
+		return bad("Route", target, "want service:<name> or portal:<name>")
+	}
+	dest := kind + ":" + tname
 	remove := map[string]bool{}
 	for _, name := range names {
-		r, err := parseRoute(name + " service:" + service)
+		r, err := parseRoute(name + " " + dest)
 		if err != nil {
 			return err
 		}
@@ -193,7 +244,7 @@ func (o *Object) Detach(service string, names []string) error {
 	removed := map[string]bool{}
 	for _, v := range o.Get("Route") {
 		r, err := parseRoute(v)
-		if err == nil && r.Service == service && (len(names) == 0 || remove[r.Name]) {
+		if err == nil && r.Kind == kind && r.Target == tname && (len(names) == 0 || remove[r.Name]) {
 			removed[r.Name] = true
 		} else {
 			kept = append(kept, v)
@@ -201,33 +252,45 @@ func (o *Object) Detach(service string, names []string) error {
 	}
 	for name := range remove {
 		if !removed[name] {
-			return fmt.Errorf("%s has no route %s", Label(o.Kind, o.Name), Route{name, service}.setting())
+			return fmt.Errorf("%s has no route %s", Label(o.Kind, o.Name), Route{Name: name, Kind: kind, Target: tname}.setting())
 		}
 	}
 	if len(removed) == 0 {
-		return fmt.Errorf("%s has no route to service %s", Label(o.Kind, o.Name), service)
+		return fmt.Errorf("%s has no route to %s", Label(o.Kind, o.Name), Label(kind, tname))
 	}
 	o.Set("Route", kept...)
-	if o.Kind == KindNetwork && len(kept) == 0 {
-		o.Set("Egress")
-	}
 	return nil
 }
 
 func (c *Config) parseNetwork(name string, ref func(string) string, f *fields) error {
-	n := &Network{Name: name, Routes: parseRoutes(f, ref), Egress: f.one("Egress")}
+	n := &Network{Name: name, Routes: parseRoutes(f, ref)}
+	if err := f.done(); err != nil {
+		return err
+	}
+	c.Networks[name] = n
+	return nil
+}
+
+func (c *Config) parsePortal(name string, ref func(string) string, f *fields) error {
+	p := &Portal{Name: name, Mode: f.one("Mode"), Routes: parseRoutes(f, ref)}
 	if err := f.done(); err != nil {
 		return err
 	}
 	switch {
-	case n.Egress != "" && n.Egress != Audit && n.Egress != Enforce:
-		return bad("Egress", n.Egress, "want audit or enforce")
-	case n.Egress != "" && n.Sealed():
-		return bad("Egress", n.Egress, "needs a Route=")
-	case n.Egress == "" && !n.Sealed():
-		n.Egress = Audit
+	case p.Mode == "":
+		p.Mode = Audit
+	case p.Mode != Audit && p.Mode != Enforce:
+		return bad("Mode", p.Mode, "want audit or enforce")
 	}
-	c.Networks[name] = n
+	for _, r := range p.Routes {
+		if r.Name != "" {
+			return bad("Route", r.setting(), "a portal only has a default route")
+		}
+		if r.Kind != KindService {
+			return bad("Route", r.setting(), "a portal route must lead to an exit service")
+		}
+	}
+	c.Portals[name] = p
 	return nil
 }
 
@@ -339,6 +402,12 @@ func (c *Config) check(broken []Problem) []Problem {
 	for _, p := range probs {
 		delete(c.Services, p.Name)
 	}
+	for _, name := range slices.Sorted(maps.Keys(c.Portals)) {
+		if err := c.checkTargets(c.Portals[name].Routes, func(string) error { return nil }); err != nil {
+			probs = append(probs, Problem{KindPortal, name, err})
+			delete(c.Portals, name)
+		}
+	}
 	for _, name := range slices.Sorted(maps.Keys(c.Networks)) {
 		if err := c.checkTargets(c.Networks[name].Routes, func(string) error { return nil }); err != nil {
 			probs = append(probs, Problem{KindNetwork, name, err})
@@ -365,19 +434,34 @@ func (c *Config) check(broken []Problem) []Problem {
 
 func (c *Config) checkTargets(routes []Route, visit func(string) error) error {
 	for _, r := range routes {
-		s := c.Services[r.Service]
-		if s == nil {
-			return fmt.Errorf("service %s: not usable", r.Service)
+		if r.IsPortal() {
+			p := c.Portals[r.Target]
+			if p == nil {
+				return fmt.Errorf("portal %s: not usable", r.Target)
+			}
+			if exit := p.Exit(); exit != "" {
+				if s := c.Services[exit]; s == nil || !s.IsExit() {
+					return fmt.Errorf("portal %s: not usable: it has no usable exit %s", r.Target, exit)
+				}
+				if err := visit(exit); err != nil {
+					return fmt.Errorf("portal %s: exit %s: %w", r.Target, exit, err)
+				}
+			}
+			continue
 		}
-		if err := visit(r.Service); err != nil {
-			return fmt.Errorf("service %s: not usable: %w", r.Service, err)
+		s := c.Services[r.Target]
+		if s == nil {
+			return fmt.Errorf("service %s: not usable", r.Target)
+		}
+		if err := visit(r.Target); err != nil {
+			return fmt.Errorf("service %s: not usable: %w", r.Target, err)
 		}
 		if r.Name == "" && !s.IsExit() {
-			return fmt.Errorf("service %s is not an exit, so it can't be the default route", r.Service)
+			return fmt.Errorf("service %s is not an exit, so it can't be the default route", r.Target)
 		}
 		// An exit would send lookups of the name to a resolver outside.
 		if own, ok := strings.CutSuffix(r.Name, "."+Domain); r.Name == Domain || ok && (!ValidName(own) || s.IsExit()) {
-			return fmt.Errorf("%s can't lead to service %s: under %s there is only <name>.%s, for a service that isn't an exit", r.Name, r.Service, Domain, Domain)
+			return fmt.Errorf("%s can't lead to service %s: under %s there is only <name>.%s, for a service that isn't an exit", r.Name, r.Target, Domain, Domain)
 		}
 	}
 	return nil
@@ -388,19 +472,19 @@ func (c *Config) checkTargets(routes []Route, visit func(string) error) error {
 // Uplink=.
 func (c *Config) addDirect(broken []Problem) {
 	for _, r := range c.routes() {
-		if NameOf(r.Service) != DirectService || c.Services[r.Service] != nil {
+		if !r.IsService() || NameOf(r.Target) != DirectService || c.Services[r.Target] != nil {
 			continue
 		}
-		if slices.ContainsFunc(broken, func(p Problem) bool { return p.Kind == KindService && p.Name == r.Service }) {
+		if slices.ContainsFunc(broken, func(p Problem) bool { return p.Kind == KindService && p.Name == r.Target }) {
 			continue
 		}
-		c.Services[r.Service] = &Service{Name: r.Service, Direct: true}
+		c.Services[r.Target] = &Service{Name: r.Target, Direct: true}
 	}
 }
 
 // RoutesIn is every distinct route of tenant, sorted.
 func (c *Config) RoutesIn(tenant string) []Route {
-	return slices.DeleteFunc(c.routes(), func(r Route) bool { return TenantOf(r.Service) != tenant })
+	return slices.DeleteFunc(c.routes(), func(r Route) bool { return TenantOf(r.Target) != tenant })
 }
 
 // routes is every distinct route, sorted.
@@ -416,8 +500,13 @@ func (c *Config) routes() []Route {
 			seen[r] = true
 		}
 	}
+	for _, p := range c.Portals {
+		for _, r := range p.Routes {
+			seen[r] = true
+		}
+	}
 	return slices.SortedFunc(maps.Keys(seen), func(a, b Route) int {
-		return strings.Compare(a.Service+" "+a.Name, b.Service+" "+b.Name)
+		return strings.Compare(a.Kind+":"+a.Target+" "+a.Name, b.Kind+":"+b.Target+" "+b.Name)
 	})
 }
 
@@ -431,7 +520,7 @@ func (c *Config) NameRoutes() []Route {
 func (c *Config) VIPsOf(s string) []netip.Addr {
 	var out []netip.Addr
 	for _, r := range c.NameRoutes() {
-		if r.Service == s {
+		if r.IsService() && r.Target == s {
 			out = append(out, c.VIPs[r])
 		}
 	}
@@ -441,16 +530,25 @@ func (c *Config) VIPsOf(s string) []netip.Addr {
 // Linked reports whether service s needs a link: every service but a
 // direct one that no route uses.
 func (c *Config) Linked(s *Service) bool {
-	return !s.Direct || slices.ContainsFunc(c.routes(), func(r Route) bool { return r.Service == s.Name })
+	return !s.Direct || slices.ContainsFunc(c.routes(), func(r Route) bool { return r.IsService() && r.Target == s.Name })
 }
 
-// Attached lists the services with units that routes lead to, sorted. A
-// direct service has no units: its tenant's router has its uplink.
+// Attached lists the services with units that routes lead to (including
+// through portals), sorted. A direct service has no units: its tenant's router
+// has its uplink.
 func (c *Config) Attached(routes []Route) []string {
 	seen := map[string]bool{}
 	for _, r := range routes {
-		if !c.Services[r.Service].Direct {
-			seen[r.Service] = true
+		if r.IsPortal() {
+			if p := c.Portals[r.Target]; p != nil {
+				if exit := p.Exit(); exit != "" && c.Services[exit] != nil && !c.Services[exit].Direct {
+					seen[exit] = true
+				}
+			}
+			continue
+		}
+		if !c.Services[r.Target].Direct {
+			seen[r.Target] = true
 		}
 	}
 	return slices.Sorted(maps.Keys(seen))
@@ -468,6 +566,9 @@ func (c *Config) RouterTenants() []string {
 		if c.Linked(s) {
 			seen[TenantOf(name)] = true
 		}
+	}
+	for name := range c.Portals {
+		seen[TenantOf(name)] = true
 	}
 	return slices.Sorted(maps.Keys(seen))
 }

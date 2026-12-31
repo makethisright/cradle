@@ -67,7 +67,10 @@ func TestObjectCommands(t *testing.T) {
 		{args: "set web", err: "nothing to change"},
 		{args: "rm web", want: []string{"DELETE /v1/objects/box/web.acme"}},
 		{args: "rm web --purge", want: []string{"DELETE /v1/objects/box/web.acme?purge=yes"}},
-		{args: "network set dev --egress enforce", want: []string{`PATCH /v1/objects/network/dev.acme {"Egress":["enforce"]}`}},
+		{args: "portal new web --mode audit", want: []string{`POST /v1/objects/portal/web.acme [{"key":"Mode","value":"audit"}]`}},
+		{args: "portal set web --mode enforce --reason locked", want: []string{`POST /v1/portals/web.acme/mode {"mode":"enforce","reason":"locked"}`}},
+		{args: "attach dev portal:web", want: []string{`PUT /v1/objects/network/dev.acme/routes {"service":"portal:web"}`}},
+		{args: "attach portal:web direct", want: []string{`PUT /v1/objects/portal/web.acme/routes {"service":"direct"}`}},
 		{args: "service new vpn --unit vpn.service --exit wg0", want: []string{
 			`POST /v1/objects/service/vpn.acme [{"key":"Unit","value":"vpn.service"},{"key":"Exit","value":"wg0"}]`,
 		}},
