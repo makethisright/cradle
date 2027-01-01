@@ -142,6 +142,7 @@ func TestReadMetrics(t *testing.T) {
 		{http.StatusInternalServerError, "loadavg: gone\n", "metrics: loadavg: gone"},
 		{http.StatusOK, `{"load":[-1,0,0]}`, "metrics: load -1"},
 		{http.StatusOK, `{"mem_total":1,"mem_available":2,"disks":{"root":{}}}`, "metrics: 2 bytes available of 1"},
+		{http.StatusOK, `{"mem_total":1,"mem_cached":2,"disks":{"root":{}}}`, "metrics: 2 bytes cached of 1"},
 		{http.StatusOK, `{"disks":{"root":{"size":1,"free":2}}}`, "metrics: root disk has 2 bytes free of 1"},
 		{http.StatusOK, `{"disks":{"root":{},"swap":{}}}`, `metrics: unknown disk "swap"`},
 		{http.StatusOK, `{"load":[0,0,0]}`, "metrics: no root disk"},

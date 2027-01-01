@@ -182,9 +182,18 @@ type Metrics struct {
 	Load [3]float64 `json:"load"` // 1, 5 and 15 minute load averages
 	// Memory in bytes, from the guest's /proc/meminfo: MemTotal and
 	// MemAvailable, what the guest can still hand out without swapping.
-	// A balloon, if the VM ever gets one, would shrink both.
-	MemTotal     uint64 `json:"mem_total"`
-	MemAvailable uint64 `json:"mem_available"`
+	// The rest are 0 if the guest doesn't report them. MemCached includes
+	// MemShmem. MemBalloon is what the balloon has returned to the host:
+	// with deflate_on_oom, Linux leaves it in MemTotal, but not in
+	// MemAvailable, so it is neither free nor used by the guest.
+	MemTotal        uint64 `json:"mem_total"`
+	MemAvailable    uint64 `json:"mem_available"`
+	MemFree         uint64 `json:"mem_free,omitempty"`
+	MemBuffers      uint64 `json:"mem_buffers,omitempty"`
+	MemCached       uint64 `json:"mem_cached,omitempty"`
+	MemSReclaimable uint64 `json:"mem_sreclaimable,omitempty"`
+	MemShmem        uint64 `json:"mem_shmem,omitempty"`
+	MemBalloon      uint64 `json:"mem_balloon,omitempty"`
 	// Disks are the root disk, and the data disk if the box has volumes,
 	// by "root" and "data".
 	Disks map[string]Disk `json:"disks"`
