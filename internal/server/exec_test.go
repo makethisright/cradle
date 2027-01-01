@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -131,5 +132,98 @@ func TestFifoWriter(t *testing.T) {
 	os.Remove(p)
 	if n, err := w.Write([]byte("bye")); err != nil || n != 3 {
 		t.Fatalf("after stop write: n=%d err=%v", n, err)
+	}
+}
+
+func TestExecExitStatus(t *testing.T) {
+	tests := []struct {
+		name     string
+		args     []string
+		wantOut  string
+		wantCode int
+	}{
+		{name: "zero", args: []string{"true"}, wantCode: 0},
+		{name: "one", args: []string{"false"}, wantCode: 1},
+		{name: "output and code", args: []string{"sh", "-c", "printf 'hi\\n'; exit 42"}, wantOut: "hi", wantCode: 42},
+		{name: "signaled", args: []string{"sh", "-c", "kill -9 $$"}, wantCode: 128 + int(syscall.SIGKILL)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := startFakeBox(t, execFakeRuntime{cmd: func(args []string) *exec.Cmd {
+				return exec.Command(args[0], args[1:]...)
+			}})
+			srv := httptest.NewServer(handler(s))
+			defer srv.Close()
+
+			conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+
+			body, _ := json.Marshal(api.Exec{Args: tt.args, Root: true})
+			req, _ := http.NewRequest("POST", srv.URL+"/v1/boxes/a.default/exec", bytes.NewReader(body))
+			req.Header.Set("Connection", "Upgrade")
+			req.Header.Set("Upgrade", api.ExecUpgrade)
+			if err := req.Write(conn); err != nil {
+				t.Fatal(err)
+			}
+			br := bufio.NewReader(conn)
+			resp, err := http.ReadResponse(br, req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if resp.StatusCode != http.StatusSwitchingProtocols {
+				t.Fatalf("status = %d, want 101", resp.StatusCode)
+			}
+
+			var out bytes.Buffer
+			var gotCode int
+			gotExit := false
+			for {
+				kind, data, code, err := api.ReadExecFrame(br)
+				if err != nil {
+					t.Fatalf("ReadExecFrame: %v", err)
+				}
+				if kind == api.ExecData {
+					out.Write(data)
+					continue
+				}
+				if kind == api.ExecExit {
+					gotCode = code
+					gotExit = true
+					break
+				}
+			}
+			if !gotExit {
+				t.Fatal("missing ExecExit frame")
+			}
+			if gotCode != tt.wantCode {
+				t.Errorf("exit code = %d, want %d", gotCode, tt.wantCode)
+			}
+			if tt.wantOut != "" && !strings.Contains(out.String(), tt.wantOut) {
+				t.Errorf("output = %q, want substring %q", out.String(), tt.wantOut)
+			}
+		})
+	}
+}
+
+func TestExecRequiresUpgrade(t *testing.T) {
+	s := startFakeBox(t, execFakeRuntime{cmd: func(args []string) *exec.Cmd {
+		return exec.Command(args[0], args[1:]...)
+	}})
+	srv := httptest.NewServer(handler(s))
+	defer srv.Close()
+
+	body, _ := json.Marshal(api.Exec{Args: []string{"true"}, Root: true})
+	req, _ := http.NewRequest("POST", srv.URL+"/v1/boxes/a.default/exec", bytes.NewReader(body))
+	req.Header.Set("Upgrade", "cradle-exec")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusSwitchingProtocols {
+		t.Fatal("unexpected 101 for wrong Upgrade token")
 	}
 }

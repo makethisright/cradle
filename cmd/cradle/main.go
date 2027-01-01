@@ -45,9 +45,16 @@ import (
 	"github.com/makethisright/cradle/internal/version"
 )
 
+type exitCodeError int
+
+func (e exitCodeError) Error() string { return fmt.Sprintf("exit status %d", int(e)) }
+
 func main() {
 	log.SetFlags(0)
 	if err := rootCmd().Execute(); err != nil {
+		if code, ok := errors.AsType[exitCodeError](err); ok {
+			os.Exit(int(code))
+		}
 		log.Fatal("cradle: ", err)
 	}
 }
