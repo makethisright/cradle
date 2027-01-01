@@ -131,6 +131,9 @@ let
     "IP_SET_HASH_NET"
     "IP_SET_HASH_IPPORT"
     "NETFILTER_XT_SET"
+    # Virtual KMS device (/dev/dri/card0) for headless compositors and browsers.
+    "DRM"
+    "DRM_VKMS"
   ]
   ++ lib.optionals stdenv.hostPlatform.isx86_64 [
     "PVH"
