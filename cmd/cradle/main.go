@@ -74,12 +74,27 @@ func runCLI(args []string) int {
 }
 
 // fallbackBox rewrites an unknown top-level command to `box <cmd> ...` when
-// <cmd> matches a subcommand or alias of `cradle box`.
+// <cmd> matches a subcommand or alias of `cradle box`, including after `help`
+// and shell completion commands once the command word is complete.
 func fallbackBox(root *cobra.Command, args []string) []string {
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
 		return args
 	}
-	if args[0] == "help" || args[0] == "completion" || strings.HasPrefix(args[0], "__") {
+	switch args[0] {
+	case "help":
+		if len(args) > 1 {
+			return append([]string{"help"}, fallbackBox(root, args[1:])...)
+		}
+		return args
+	case cobra.ShellCompRequestCmd, cobra.ShellCompNoDescRequestCmd:
+		if len(args) >= 3 {
+			return append([]string{args[0]}, fallbackBox(root, args[1:])...)
+		}
+		return args
+	case "completion":
+		return args
+	}
+	if strings.HasPrefix(args[0], "__") {
 		return args
 	}
 	if cmd, _, err := root.Find([]string{args[0]}); err == nil && cmd != root {
@@ -94,6 +109,23 @@ func fallbackBox(root *cobra.Command, args []string) []string {
 		}
 	}
 	return args
+}
+
+// groupCmd is a parent command that prints help with no arguments and exits 2
+// on unknown subcommands.
+func groupCmd(use, groupID, short string) *cobra.Command {
+	return &cobra.Command{
+		Use:     use,
+		GroupID: groupID,
+		Short:   short,
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(args) > 0 {
+				return fmt.Errorf("unknown command %q for %q", args[0], cmd.CommandPath())
+			}
+			return nil
+		},
+		RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
+	}
 }
 
 func rootCmd() *cobra.Command {
@@ -115,6 +147,9 @@ under the ZFS dataset $CRADLE_ZFS (e.g. rpool/cradle).`,
 		// Arguments and flags are checked before this runs: past it, an
 		// error is the command's own, not a reason to print its usage.
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			if err := cmd.ValidateFlagGroups(); err != nil {
+				return usageErr(err)
+			}
 			cmd.SilenceUsage = true
 			return checkContext(cmd)
 		},
@@ -161,7 +196,7 @@ endpoint's ports, grants and connections to boxes on
 			for _, s := range endpoints {
 				e, err := proxyplugin.ParseEndpoint(s)
 				if err != nil {
-					return err
+					return usageErr(err)
 				}
 				d.Endpoints = append(d.Endpoints, e)
 			}
@@ -176,11 +211,16 @@ endpoint's ports, grants and connections to boxes on
 	f.StringVar(&d.MetricsAddr, "metrics-addr", "", "Listen address for Prometheus /metrics, such as 127.0.0.1:9100 (default: disabled)")
 
 	return []*cobra.Command{daemonCmd, {
-		Use:       "run (start|stop|reload) <kind> <name>",
-		GroupID:   "host",
-		Short:     "Start or stop one object; run by the units the daemon writes",
-		Long:      "Starts or stops one object, or gives a running router its new routes. A box runs in the foreground.",
-		Args:      cobra.ExactArgs(3),
+		Use:     "run (start|stop|reload) <kind> <name>",
+		GroupID: "host",
+		Short:   "Start or stop one object; run by the units the daemon writes",
+		Long:    "Starts or stops one object, or gives a running router its new routes. A box runs in the foreground.",
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(args) > 0 && !slices.Contains([]string{"start", "stop", "reload"}, args[0]) {
+				return fmt.Errorf("unknown verb %q for %q (to run a command in a box, use cradle box run)", args[0], cmd.CommandPath())
+			}
+			return cobra.ExactArgs(3)(cmd, args)
+		},
 		ValidArgs: []string{"start", "stop", "reload"},
 		RunE:      func(_ *cobra.Command, args []string) error { return runUnit(args) },
 	}, {

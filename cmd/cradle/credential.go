@@ -17,14 +17,10 @@ import (
 // credentialCmd is `cradle credential`.
 func credentialCmd() *cobra.Command {
 	var tenant string
-	cmd := &cobra.Command{
-		Use:     "credential",
-		GroupID: "access",
-		Short:   "Manage box credentials",
-		Long: `Manages credentials declared by box images. A box whose image has the label
+	cmd := groupCmd("credential", "access", "Manage box credentials")
+	cmd.Long = `Manages credentials declared by box images. A box whose image has the label
 cyac.nullvoid.space/credential.<name> receives credential <name> at
-/run/cyac/credentials/<name> while running: its own, or else its tenant's.`,
-	}
+/run/cyac/credentials/<name> while running: its own, or else its tenant's.`
 	cmd.PersistentFlags().StringVar(&tenant, "tenant", "", "Apply to every box of this tenant")
 	cmd.RegisterFlagCompletionFunc("tenant", completeTenant)
 

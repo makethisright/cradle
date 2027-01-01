@@ -12,16 +12,12 @@ import (
 
 // requestCmd is `cradle request`.
 func requestCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:     "request",
-		GroupID: "access",
-		Short:   "Decide on the access that boxes request",
-		Long: `Decides on the DNS names that boxes request for their networks. Approving
+	cmd := groupCmd("request", "access", "Decide on the access that boxes request")
+	cmd.Long = `Decides on the DNS names that boxes request for their networks. Approving
 adds the routes as cradle attach does, for every box of the network.
 
 People can also approve in a browser, with a token from
-cradle token create --allow approve.`,
-	}
+cradle token create --allow approve.`
 	cmd.AddCommand(requestListCmd(),
 		decideCmd("approve", "Approve a request and add the requested routes"),
 		decideCmd("deny", "Deny a request"))

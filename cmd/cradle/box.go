@@ -36,11 +36,7 @@ func boxAction(use, short string, fn func(arg string) error) *cobra.Command {
 
 // boxCmd is `cradle box`.
 func boxCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:     "box",
-		GroupID: "box",
-		Short:   "Manage boxes",
-	}
+	cmd := groupCmd("box", "box", "Manage boxes")
 
 	var listIn tenants
 	list := &cobra.Command{
@@ -199,11 +195,7 @@ first endpoint. A port removed from another endpoint loses its grants there.`,
 }
 
 func routeCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:     "route",
-		GroupID: "access",
-		Short:   "Inspect exposed host routes",
-	}
+	cmd := groupCmd("route", "access", "List exposed host routes")
 	var listIn tenants
 	list := &cobra.Command{
 		Use:               "list [--tenant <tenant> | -A | <box>]",
@@ -273,7 +265,7 @@ func listRoutes(q, box string) error {
 		return fmt.Errorf("no box %q", box)
 	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "BOX\tPNAME\tHOST\tPORT\tACCESS\tENDPOINT")
+	fmt.Fprintln(w, "BOX\tPORT NAME\tHOST\tPORT\tACCESS\tENDPOINT")
 	for _, b := range boxes {
 		if (box != "" && b.Name != box) || b.Route == nil {
 			continue

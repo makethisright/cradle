@@ -63,7 +63,7 @@ Right-click a node, a line or the background of the graph for a menu with its ac
 - The page never receives the values of `Env=` variables. A variable keeps its value unless you enter a new one.
 - Without an image, a new box gets the same default as with `cradle box create`.
 - `Image=` has to be from a registry. Only `cradle` can use an image file on the host.
-- Only a stopped box can be removed. Its disks, credentials and the grants for the whole box stay, unless you choose to destroy them, as with `cradle box remove --purge`.
+- Only a stopped box can be removed. Its disks, credentials and the grants for the whole box stay, unless you choose to delete them, as with `cradle box remove --purge`.
 - Whoever has the `admin` grant can run any image, with as many CPUs and as much memory and disk as they enter. The box can use the tenant's [credentials](boxes-and-runtimes.md#credentials). The host downloads the image with root's registry logins, so they can make the host send requests to any address.
 
 ### Ports
@@ -108,7 +108,7 @@ The panel manages the same [credentials](boxes-and-runtimes.md#credentials) as `
 - **Override** sets a credential for one box, which it then gets instead of the one for all boxes.
 - **Secrets** lists all credentials of the tenant, and which boxes use them. The page never shows their values.
 - A value can have several lines. The page adds a line break at the end of such a value if there is none.
-- The credentials of a box that can't be used, or that was removed without destroying its disks, are listed, but can't be changed in the panel (`cradle credential unset` can still unset those of a removed box).
+- The credentials of a box that can't be used, or that was removed without deleting its disks, are listed, but can't be changed in the panel (`cradle credential unset` can still unset those of a removed box).
 
 ## Problems
 

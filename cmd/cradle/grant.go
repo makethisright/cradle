@@ -21,10 +21,10 @@ type allow struct {
 
 func (a *allow) flags(cmd *cobra.Command, expires string) {
 	f := cmd.Flags()
-	f.StringVar(&a.action, "allow", api.Open, "Permission: open, approve, or admin (default: "+api.Open+")")
+	f.StringVar(&a.action, "allow", api.Open, "Permission: open, approve, or admin")
 	f.StringVar(&a.tenant, "tenant", "", "Grant access to every box of this tenant")
 	f.StringSliceVar(&a.endpoints, "endpoint", nil, "Endpoint for this grant (repeatable; default: daemon's first, or --pages for approve and admin)")
-	f.StringVar(&a.expires, "expires", expires, "Lifetime: <n>d, <n>h (any Go duration), or never (default: "+expires+")")
+	f.StringVar(&a.expires, "expires", expires, "Lifetime: <n>d, <n>h (any Go duration), or never")
 	cmd.RegisterFlagCompletionFunc("allow", cobra.FixedCompletions([]string{api.Open, api.Approve, api.Admin}, cobra.ShellCompDirectiveNoFileComp))
 	cmd.RegisterFlagCompletionFunc("tenant", completeTenant)
 	cmd.RegisterFlagCompletionFunc("expires", cobra.FixedCompletions([]string{"1d", "7d", "30d", defaultExpiry, "never"}, cobra.ShellCompDirectiveNoFileComp))
@@ -71,14 +71,10 @@ func opening(target []string) string {
 
 // grantCmd is `cradle grant`.
 func grantCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:     "grant",
-		GroupID: "access",
-		Short:   "Manage who may open exposed hosts, approve requests, or use the admin panel",
-		Long: `A grant lets an identity open the exposed hosts of a tenant, a box, or one
+	cmd := groupCmd("grant", "access", "Manage who may open exposed hosts, approve requests, or use the admin panel")
+	cmd.Long = `A grant lets an identity open the exposed hosts of a tenant, a box, or one
 named port of it, approve access requests from boxes of a tenant, or use
-its admin panel. cradle token create creates a token together with its grants.`,
-	}
+its admin panel. cradle token create creates a token together with its grants.`
 
 	list := &cobra.Command{
 		Use:               "list [<box> [<port-name>]]",

@@ -110,7 +110,11 @@ only with --credentials. On a terminal, prompts for unspecified flags.`,
 		ValidArgsFunction: completeBox,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			from := boxName(args[0])
-			if interactive() {
+			if !interactive() {
+				if err := dupID.validate(); err != nil {
+					return err
+				}
+			} else {
 				if err := dupID.ask(cmd); err != nil {
 					return err
 				}
@@ -140,8 +144,15 @@ only with --credentials. On a terminal, prompts for unspecified flags.`,
 type identity struct{ machineID, hostKeys string }
 
 func (id *identity) flags(cmd *cobra.Command, def string) {
-	cmd.Flags().StringVar(&id.machineID, "machine-id", def, "Keep or generate a new machine ID: keep or new (default: "+def+")")
-	cmd.Flags().StringVar(&id.hostKeys, "host-keys", def, "Keep or generate new SSH host keys: keep or new (default: "+def+")")
+	cmd.Flags().StringVar(&id.machineID, "machine-id", def, "Keep or generate a new machine ID: keep or new")
+	cmd.Flags().StringVar(&id.hostKeys, "host-keys", def, "Keep or generate new SSH host keys: keep or new")
+}
+
+func (id *identity) validate() error {
+	if !keepOrNew(id.machineID) || !keepOrNew(id.hostKeys) {
+		return usageErr(errors.New("--machine-id and --host-keys accept keep or new"))
+	}
+	return nil
 }
 
 // ask asks for what the flags of cmd didn't say.
@@ -162,8 +173,8 @@ func keepOrNew(s string) bool { return s == "keep" || s == "new" }
 
 // importBox sends the export in to the daemon, to make box name of.
 func importBox(in io.Reader, name string, id identity) error {
-	if !keepOrNew(id.machineID) || !keepOrNew(id.hostKeys) {
-		return usageErr(errors.New("--machine-id and --host-keys accept keep or new"))
+	if err := id.validate(); err != nil {
+		return err
 	}
 	q := url.Values{"machine_id": {id.machineID}, "host_keys": {id.hostKeys}}
 	if name != "" {
