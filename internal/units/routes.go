@@ -46,6 +46,14 @@ func OfService(s *conf.Service) []string {
 	return s.Units
 }
 
+// serviceDir is the subdirectory under /var/lib or /run owned by prefab
+// service name.
+func serviceDir(name string) string { return "cradle-service/" + name }
+
+// ServiceWebSocket is the Unix socket path where a prefab service with WebFlag
+// accepts HTTP requests forwarded by the daemon from the proxy.
+func ServiceWebSocket(name string) string { return "/run/" + serviceDir(name) + "/web.sock" }
+
 // process runs what s's type says. The drop-in ties it to s's netns.
 func process(s *conf.Service, cradle string) string {
 	u := header("cradle service " + s.Name)
@@ -70,6 +78,15 @@ func process(s *conf.Service, cradle string) string {
 	if len(credArgs) > 0 {
 		start += " " + strings.Join(credArgs, " ")
 	}
+	if s.Process.DefaultHostFlag != "" {
+		start += " " + execWord(s.Process.DefaultHostFlag) + " " + execWord(conf.NameOf(s.Name)+"."+conf.Domain)
+	}
+	if s.Process.StateFlag != "" {
+		start += " " + execWord(s.Process.StateFlag) + " " + execWord("/var/lib/"+serviceDir(s.Name))
+	}
+	if s.Process.WebFlag != "" {
+		start += " " + execWord(s.Process.WebFlag) + " " + execWord(ServiceWebSocket(s.Name))
+	}
 	capability, families := "CAP_NET_BIND_SERVICE", "AF_INET AF_INET6 AF_UNIX"
 	if s.Process.NetAdmin {
 		capability, families = "CAP_NET_ADMIN", "AF_INET AF_INET6 AF_UNIX AF_NETLINK"
@@ -90,6 +107,14 @@ func process(s *conf.Service, cradle string) string {
 	}
 	for _, flag := range flags {
 		u.set("LoadCredential", credential(flag)+":"+strings.ReplaceAll(s.Process.Files[flag], "%", "%%"))
+	}
+	if s.Process.StateFlag != "" {
+		u.set("StateDirectory", serviceDir(s.Name))
+		u.set("StateDirectoryMode", "0700")
+	}
+	if s.Process.WebFlag != "" {
+		u.set("RuntimeDirectory", serviceDir(s.Name))
+		u.set("RuntimeDirectoryMode", "0700")
 	}
 	return u.b.String()
 }

@@ -55,6 +55,7 @@ buildGoModule {
   vendorHash = "sha256-UsEJ9Xsi7G29b0UzUuUziH3n8pbPzwqD765EefNUFhI=";
   subPackages = [
     "cmd/cradle"
+    "cmd/cradle-github"
     "cmd/cradle-init"
     "cmd/cradle-inject"
     "cmd/cradle-migrate"

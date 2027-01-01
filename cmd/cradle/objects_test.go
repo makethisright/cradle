@@ -80,6 +80,9 @@ func TestObjectCommands(t *testing.T) {
 		{args: "service new wg --type wireguard --config-file secret:wg --dns 10.64.0.1", want: []string{
 			`POST /v1/objects/service/wg.acme [{"key":"Type","value":"wireguard"},{"key":"ConfigFile","value":"secret:wg"},{"key":"DNS","value":"10.64.0.1"}]`,
 		}},
+		{args: "service new gh --type github --client-id Ov23li123 --client-secret-file secret:gh-sec --scopes repo,read:org", want: []string{
+			`POST /v1/objects/service/gh.acme [{"key":"Type","value":"github"},{"key":"ClientID","value":"Ov23li123"},{"key":"ClientSecretFile","value":"secret:gh-sec"},{"key":"Scopes","value":"repo,read:org"}]`,
+		}},
 		{args: "service set api --value-file secret:key", want: []string{`PATCH /v1/objects/service/api.acme {"ValueFile":["secret:key"]}`}},
 		{args: "secret set key testdata/none", err: "no such file"},
 		{args: "secret rm key", want: []string{"DELETE /v1/secrets/key.acme"}},

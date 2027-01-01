@@ -43,7 +43,7 @@ Run `cradle help <command>` for full CLI options, or `cradle completion bash|zsh
 
 - [Configuration and Lifecycle](docs/configuration.md) — object kinds, tenants, key reference, systemd units, leases, states, resizing, and removal.
 - [Boxes, Disks, and VMs](docs/boxes-and-runtimes.md) — ZFS zvol seeding, reseeding, volumes, execution modes, `cradle-init`, shell/console, `box.json`, and credentials.
-- [Networking, DNS, and Services](docs/networking-and-services.md) — bridge isolation, routes, access requests, egress audit, services, the `inject` prefab, WireGuard, and DNS.
+- [Networking, DNS, and Services](docs/networking-and-services.md) — bridge isolation, routes, access requests, egress audit, services, the `inject` and `github` prefabs, WireGuard, and DNS.
 - [Daemon, Proxy, and Authentication](docs/proxy-and-auth.md) — daemon and proxy flags, socket permissions, port exposure, grants and tokens, browser login, ACME, and local CA.
 - [Admin Panel](docs/admin-panel.md) — view a tenant's graph, manage boxes, routes, prefab services, secrets, and credentials.
 - [A Proxy on Another Host](docs/remote-proxy.md) — endpoints, relays, keys, and the cryptographic policy of the tunnel.
@@ -63,7 +63,8 @@ The pipeline from settings to running box uses one package per stage. `conf`, `u
 | `internal/driver`, `internal/runtime/cloudhypervisor` | Runtime interface, and Cloud Hypervisor behind it. |
 | `internal/box`, `internal/lease` | Image unpacking, ZFS zvols, reseeding, volumes, and choosing address leases. |
 | `internal/dns`, `internal/mapping`, `internal/egress` | Per-tenant `cradle dns` resolver (`cradle-dns@`) and its helpers (`cradle-map@`, `cradle-egress@`). |
-| `internal/proxy`, `internal/localca` | HTTPS reverse proxy and local CA, in `cradle-proxy`. |
+| `internal/proxy`, `internal/localca` | HTTPS reverse proxy and local CA, in `cradle-proxy`. `cradle-github` also uses the CA. |
+| `internal/gatewaydns` | HTTP transport of `cradle-inject` and `cradle-github`, which resolves names with the router's resolver. |
 | `internal/proxy/link`, `internal/proxy/tunnel`, `internal/proxy/auth` | What a proxy asks the daemon for, the connection between two hosts, and who sent a request and what they may open. |
 | `internal/proxy/plugin`, `internal/proxy/grants` | Plugin: endpoints, exposed ports, and the SQLite store of grants and tokens. |
 | `internal/pages` | HTML pages of the proxy and the daemon. |
@@ -71,11 +72,12 @@ The pipeline from settings to running box uses one package per stage. `conf`, `u
 | `internal/credential`, `internal/secret`, `internal/metrics`, `internal/export` | Plugins: credentials for boxes, secrets for services, box metrics, and exporting and importing boxes. |
 | `internal/mcp` | Plugin: the boxes' MCP servers, access requests with their SQLite store, and the page to approve them. |
 | `internal/panel` | Plugin: the admin panel. |
-| `internal/servicetype/inject`, `internal/servicetype/wireguard` | Service types: what `cradle service new --type inject\|wireguard` runs. |
+| `internal/serviceweb` | Plugin: forwards authenticated `/__cradle/services/<name>/` requests to web-enabled prefab services and cleans up their state on removal. |
+| `internal/servicetype/inject`, `internal/servicetype/wireguard`, `internal/servicetype/github` | Service types: what `cradle service new --type inject\|wireguard\|github` runs. |
 | `internal/sqlite` | Opens the SQLite databases of the core and the plugins. |
 | `internal/server`, `internal/api`, `internal/httpapi`, `internal/client` | Daemon Unix socket API, and client. |
 | `internal/agent`, `cmd/cradle-init` | Static VM PID 1, initramfs builder, and vsock exec/proxy agent. |
-| `cmd/cradle`, `cmd/cradle-proxy`, `cmd/cradle-inject`, `cmd/cradle-wg` | CLI and daemon, the proxy and its relay, and what a service's units can run: a header-injecting proxy and WireGuard setup. |
+| `cmd/cradle`, `cmd/cradle-proxy`, `cmd/cradle-inject`, `cmd/cradle-github`, `cmd/cradle-wg` | CLI and daemon, the proxy and its relay, and what a service's units can run: header-injecting and GitHub OAuth proxies, and WireGuard setup. |
 | `flake.nix`, `nix/` | Nix packages (`cradle`, `guest-kernel`) and NixOS module. |
 
 ## Versions

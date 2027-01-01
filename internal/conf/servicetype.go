@@ -30,7 +30,8 @@ type TypeSetting struct {
 }
 
 // Process is a program that runs in a service's netns. It runs without
-// privileges, and can't write to the host.
+// privileges, and can't write to the host outside its state and runtime
+// directories, if requested.
 type Process struct {
 	Program string // a binary that is installed next to cradle
 	Args    []string
@@ -49,6 +50,16 @@ type Process struct {
 	// OwnDNS means the process asks its default gateway whatever nameserver
 	// /etc/resolv.conf has, so its drop-in doesn't mount one there.
 	OwnDNS bool
+	// StateFlag, if set, gives the process a persistent state directory under
+	// /var/lib/cradle-service/<name> via StateDirectory=, passed with this flag.
+	StateFlag string
+	// WebFlag, if set, gives the process a runtime directory under
+	// /run/cradle-service/<name> via RuntimeDirectory=, and passes its web
+	// Unix socket path with this flag for proxy-forwarded requests.
+	WebFlag string
+	// DefaultHostFlag, if set, passes the service's default route name
+	// (<name>.cyac.internal) with this flag.
+	DefaultHostFlag string
 }
 
 // Oneshot reports whether p, which can be nil, sets something up and exits,

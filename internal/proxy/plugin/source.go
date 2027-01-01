@@ -123,6 +123,24 @@ func (p *Plugin) Admin(r *http.Request) (map[string]string, error) {
 	return p.allowed(r, auth.Admin)
 }
 
+// TenantOpeners returns who sent r, a request to the pages, by each tenant
+// where they hold a live tenant-level open grant on the pages endpoint.
+func (p *Plugin) TenantOpeners(r *http.Request) (map[string]string, error) {
+	ids, _ := r.Context().Value(whoKey{}).([]auth.Identity)
+	toks, gs, err := p.grants.List()
+	if err != nil {
+		return nil, err
+	}
+	by := map[string]string{}
+	for _, g := range gs {
+		who, ok := g.Holder(ids)
+		if ok && g.Action == auth.Open && g.Box == "" && g.Port == "" && p.pages != nil && g.Endpoint == p.pages.Name && auth.Live(g.Expires) {
+			by[g.Tenant] = holder(who.ID, toks)
+		}
+	}
+	return by, nil
+}
+
 // Endpoints returns the configured endpoint names in priority order.
 func (p *Plugin) Endpoints() []string {
 	out := make([]string, len(p.endpoints))
