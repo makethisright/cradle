@@ -291,7 +291,8 @@ Labels stay **strictly low-cardinality** (`tenant`, `portal`, `node`, `box`, `di
 | `cradle_portal_cardinality_dropped_total` | Counter | `tenant`, `portal`, `node` | Lookups dropped by per-client cardinality caps (flood signal) |
 | `cradle_box_up` | Gauge | `tenant`, `box`, `node` | `1` when box is running and its agent responded recently |
 | `cradle_box_load1` | Gauge | `tenant`, `box`, `node` | 1-minute guest load average |
-| `cradle_box_memory_used_bytes` | Gauge | `tenant`, `box`, `node` | Guest memory in use |
+| `cradle_box_memory_used_bytes` | Gauge | `tenant`, `box`, `node` | Guest memory in use (excluding ballooned memory) |
+| `cradle_box_memory_balloon_bytes` | Gauge | `tenant`, `box`, `node` | Guest memory reclaimed by the virtio balloon |
 | `cradle_box_memory_total_bytes` | Gauge | `tenant`, `box`, `node` | Total guest memory in bytes |
 | `cradle_box_disk_used_bytes` | Gauge | `tenant`, `box`, `node`, `disk` | Box disk usage |
 
