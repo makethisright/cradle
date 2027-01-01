@@ -16,6 +16,10 @@ import (
 	"github.com/makethisright/cradle/internal/agent"
 )
 
+func listenUnix(uds string) (net.Listener, error) {
+	return net.Listen("unix", uds)
+}
+
 // startTestAgent runs the guest agent HTTP server behind a unix socket
 // speaking Cloud Hypervisor's CONNECT 52 handshake.
 func startTestAgent(t *testing.T, proc, cfgPath string, powerOff func() error) string {

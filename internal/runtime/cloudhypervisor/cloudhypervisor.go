@@ -222,6 +222,11 @@ func (Runtime) Metrics(m *driver.Machine) (cradleapi.Metrics, error) {
 	return agent.ReadMetrics(vsock(m))
 }
 
+// WatchPressure streams memory-pressure events from the agent in the VM.
+func (Runtime) WatchPressure(ctx context.Context, m *driver.Machine, headroom uint64, onEvent func(agent.PressureEvent)) error {
+	return agent.WatchPressure(ctx, vsock(m), headroom, onEvent)
+}
+
 // WriteFile writes a file inside the VM through the guest agent.
 func (Runtime) WriteFile(m *driver.Machine, path string, mode, dirMode os.FileMode, data []byte) error {
 	return agent.WriteFile(vsock(m), path, mode, dirMode, data)

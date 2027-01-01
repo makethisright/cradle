@@ -149,6 +149,10 @@ func (l *vsockListener) Close() error   { return l.file.Close() }
 func (l *vsockListener) Addr() net.Addr { return l.addr }
 
 func newAgentHandler(proc, cfgPath string, powerOff func() error) http.Handler {
+	return newAgentHandlerWithPressure(proc, cfgPath, powerOff, defaultPressureConfig(proc))
+}
+
+func newAgentHandlerWithPressure(proc, cfgPath string, powerOff func() error, pcfg pressureConfig) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, _ *http.Request) {
 		m, err := measure(proc, cfgPath)
@@ -159,6 +163,7 @@ func newAgentHandler(proc, cfgPath string, powerOff func() error) http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(m)
 	})
+	mux.HandleFunc("GET /pressure", handlePressure(pcfg))
 	mux.HandleFunc("POST /poweroff", func(w http.ResponseWriter, _ *http.Request) {
 		if err := powerOff(); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
