@@ -83,17 +83,31 @@ func writeBoxMetrics(b *strings.Builder, list []api.Box, node string) {
 			conf.TenantOf(bx.Name), conf.NameOf(bx.Name), node, bx.Metrics.Load[0])
 	}
 
-	b.WriteString("# HELP cradle_box_memory_used_bytes Guest memory in use in bytes.\n# TYPE cradle_box_memory_used_bytes gauge\n")
+	b.WriteString("# HELP cradle_box_memory_used_bytes Guest memory in use in bytes, excluding ballooned memory.\n# TYPE cradle_box_memory_used_bytes gauge\n")
 	for _, bx := range list {
 		if bx.Metrics == nil || bx.Metrics.MemTotal == 0 {
 			continue
 		}
 		used := uint64(0)
-		if bx.Metrics.MemTotal >= bx.Metrics.MemAvailable {
+		if bx.Metrics.MemTotal > bx.Metrics.MemAvailable {
 			used = bx.Metrics.MemTotal - bx.Metrics.MemAvailable
+		}
+		if used > bx.Metrics.MemBalloon {
+			used -= bx.Metrics.MemBalloon
+		} else {
+			used = 0
 		}
 		fmt.Fprintf(b, "cradle_box_memory_used_bytes{tenant=%q,box=%q,node=%q} %d\n",
 			conf.TenantOf(bx.Name), conf.NameOf(bx.Name), node, used)
+	}
+
+	b.WriteString("# HELP cradle_box_memory_balloon_bytes Guest memory reclaimed by the virtio balloon in bytes.\n# TYPE cradle_box_memory_balloon_bytes gauge\n")
+	for _, bx := range list {
+		if bx.Metrics == nil || bx.Metrics.MemTotal == 0 {
+			continue
+		}
+		fmt.Fprintf(b, "cradle_box_memory_balloon_bytes{tenant=%q,box=%q,node=%q} %d\n",
+			conf.TenantOf(bx.Name), conf.NameOf(bx.Name), node, bx.Metrics.MemBalloon)
 	}
 
 	b.WriteString("# HELP cradle_box_memory_total_bytes Total guest memory in bytes.\n# TYPE cradle_box_memory_total_bytes gauge\n")

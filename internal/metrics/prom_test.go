@@ -7,9 +7,18 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/makethisright/cradle/internal/api"
 	"github.com/makethisright/cradle/internal/conf"
+	"github.com/makethisright/cradle/internal/core"
 	"github.com/makethisright/cradle/internal/metrics"
 )
+
+type fakeBoxes struct {
+	core.Boxes
+	list []api.Box
+}
+
+func (f fakeBoxes) List(string) ([]api.Box, error) { return f.list, nil }
 
 type fakePortalMetrics struct {
 	snaps []metrics.PortalPromMetrics
@@ -54,5 +63,60 @@ func TestPrometheusHandler(t *testing.T) {
 	}
 	if strings.Contains(body, "domain=") || strings.Contains(body, "dest_ip=") {
 		t.Errorf("metrics output contains high-cardinality labels:\n%s", body)
+	}
+}
+
+func TestPrometheusBoxMemoryMetrics(t *testing.T) {
+	tests := []struct {
+		name        string
+		metrics     api.Metrics
+		wantUsed    string
+		wantBalloon string
+		wantTotal   string
+	}{
+		{
+			name:        "without balloon",
+			metrics:     api.Metrics{MemTotal: 4000, MemAvailable: 1000},
+			wantUsed:    `cradle_box_memory_used_bytes{tenant="default",box="web",node="local"} 3000`,
+			wantBalloon: `cradle_box_memory_balloon_bytes{tenant="default",box="web",node="local"} 0`,
+			wantTotal:   `cradle_box_memory_total_bytes{tenant="default",box="web",node="local"} 4000`,
+		},
+		{
+			name:        "excludes balloon from used",
+			metrics:     api.Metrics{MemTotal: 16000, MemAvailable: 2000, MemBalloon: 12000},
+			wantUsed:    `cradle_box_memory_used_bytes{tenant="default",box="web",node="local"} 2000`,
+			wantBalloon: `cradle_box_memory_balloon_bytes{tenant="default",box="web",node="local"} 12000`,
+			wantTotal:   `cradle_box_memory_total_bytes{tenant="default",box="web",node="local"} 16000`,
+		},
+		{
+			name:        "clamps used at zero when available plus balloon exceeds total",
+			metrics:     api.Metrics{MemTotal: 4000, MemAvailable: 2500, MemBalloon: 2000},
+			wantUsed:    `cradle_box_memory_used_bytes{tenant="default",box="web",node="local"} 0`,
+			wantBalloon: `cradle_box_memory_balloon_bytes{tenant="default",box="web",node="local"} 2000`,
+			wantTotal:   `cradle_box_memory_total_bytes{tenant="default",box="web",node="local"} 4000`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := tt.metrics
+			boxes := fakeBoxes{list: []api.Box{{
+				Name:    "web.default",
+				State:   api.State{Phase: api.Running},
+				Metrics: &m,
+			}}}
+			h := metrics.PrometheusHandler(boxes, nil, "local")
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200", rec.Code)
+			}
+			body := rec.Body.String()
+			for _, want := range []string{tt.wantUsed, tt.wantBalloon, tt.wantTotal} {
+				if !strings.Contains(body, want) {
+					t.Errorf("metrics output missing %q:\n%s", want, body)
+				}
+			}
+		})
 	}
 }
