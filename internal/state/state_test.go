@@ -100,6 +100,22 @@ func TestReopen(t *testing.T) {
 	if got := load(t, s).Tenants; !slices.Equal(got, []string{"default", "lab"}) {
 		t.Errorf("tenants %v", got)
 	}
+	for _, want := range []string{"default.default", "default.lab"} {
+		if _, err := load(t, s).Object(conf.KindNetwork, want); err != nil {
+			t.Errorf("starter network %s: %v", want, err)
+		}
+	}
+	// Removing the starter network persists across reopen (no backfill).
+	change(t, s, remove(conf.KindNetwork, "default.default"))
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if s, err = Open(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := load(t, s).Object(conf.KindNetwork, "default.default"); err == nil {
+		t.Error("removed starter network was recreated on reopen")
+	}
 	s.Close()
 }
 
@@ -111,7 +127,7 @@ func TestChange(t *testing.T) {
 	dev := conf.Setting{Key: "Network", Value: "dev"}
 
 	ev := change(t, s, add(conf.KindBox, "new.default", dev))
-	if ev.Before.Config.Boxes["new.default"] != nil || ev.After.Config.Boxes["new.default"].Address.String() != "10.44.1.4" {
+	if ev.Before.Config.Boxes["new.default"] != nil || ev.After.Config.Boxes["new.default"].Address.String() != "10.44.2.4" {
 		t.Errorf("new box: %+v", ev.After.Config.Boxes["new.default"])
 	}
 	before := load(t, s)
@@ -168,17 +184,37 @@ func TestChange(t *testing.T) {
 
 func TestTenants(t *testing.T) {
 	s := open(t, objs)
-	change(t, s, core.Change{AddTenants: []string{"lab"}})
+	ev := change(t, s, core.Change{AddTenants: []string{"lab"}})
+	if n := ev.After.Config.Networks["default.lab"]; n == nil || !n.Sealed() {
+		t.Errorf("starter network for lab: %+v", n)
+	}
 	for _, name := range []string{"lab", "Not valid"} {
 		if _, err := s.Change(none, core.Change{AddTenants: []string{name}}); err == nil {
 			t.Errorf("added %q", name)
 		}
 	}
+	if _, err := s.Change(none, core.Change{RemoveTenants: []string{"lab"}}); err == nil || !strings.Contains(err.Error(), "has network default.lab") {
+		t.Errorf("remove lab with starter network: %v", err)
+	}
+	change(t, s, remove(conf.KindNetwork, "default.lab"))
 	change(t, s, core.Change{RemoveTenants: []string{"lab"}})
 	for name, want := range map[string]string{"lab": "no tenant", "default": "always exists", "acme": "has network dev.acme"} {
 		if _, err := s.Change(none, core.Change{RemoveTenants: []string{name}}); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("remove %s: %v, want %q", name, err, want)
 		}
+	}
+
+	// Put in the same Change overrides the starter network's settings.
+	ev = change(t, s, core.Change{
+		AddTenants: []string{"routed"},
+		Put: []conf.Object{{
+			Kind:     conf.KindNetwork,
+			Name:     "default.routed",
+			Settings: []conf.Setting{{Key: "Route", Value: "default service:direct"}},
+		}},
+	})
+	if n := ev.After.Config.Networks["default.routed"]; n == nil || n.Sealed() {
+		t.Errorf("overridden starter network: %+v", n)
 	}
 }
 

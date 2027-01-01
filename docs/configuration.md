@@ -39,14 +39,14 @@ Image=ghcr.io/makethisright/cybuntu:latest
 
 ## Tenants and Naming
 
-A tenant has its own boxes, networks and services. `default` always exists. `cradle tenant new|ls|rm` manages the others.
+A tenant has its own boxes, networks and services. `default` always exists. `cradle tenant new|ls|rm` manages the others. Each new tenant (including `default` in a fresh database) starts with a sealed `default` network (run `cradle attach default direct` for internet access), which can be configured or removed like any other network.
 
 - Tenant names and object names must match `^[a-z][a-z0-9-]{0,30}$`.
 - Names must be unique per kind within a tenant.
 - `Network=` and `Route=` reference objects in the same tenant.
 - On the host, an object's full name is `<name>.<tenant>`, also in `default`. Systemd units (`cradle-box@web.default`), namespaces, nftables tables, disks, leases, and hostnames (`pi.web.default.<root domain>`) use it.
 - Inside a box, the hostname is `<name>`.
-- Address pools are shared across all tenants (**254** networks total).
+- Address pools are shared across all tenants (**254** networks total, including each tenant's starter network).
 
 ### CLI Tenant Context
 

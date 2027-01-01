@@ -56,7 +56,7 @@ Right-click a node, a line or the background of the graph for a menu with its ac
 
 ### Boxes
 
-**New box** (**New**, then **Box**) takes the [settings](configuration.md#configuration-keys) of `cradle new`. The network has to exist: make one with `cradle network new`.
+**New box** (**New**, then **Box**) takes the [settings](configuration.md#configuration-keys) of `cradle new`. Each new tenant starts with a sealed `default` network; additional networks are made with `cradle network new`.
 
 - A running box gets changed settings when it restarts.
 - If the root disk is from another image than `Image=`, the next start replaces it, unless `Root=` or the image's label is `keep`. See [Reseeding](boxes-and-runtimes.md#reseeding).
