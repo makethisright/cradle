@@ -48,8 +48,8 @@ cradle box unexpose web                     # remove all ports
 - Each exposed port is served at `<name>.<box>.<tenant>.<root domain>`, also in the tenant `default`. One `*.<root domain>` wildcard DNS record covers all of them. `<box>.<tenant>.<root domain>` returns **404**.
 - Images may declare default ports with `cyac.nullvoid.space/expose.<name>=<port>` labels, read at seed time and exposed when `cradle box expose <box>` is run with no ports given. Passing `<port-name>=<port>` arguments exposes only those ports (plus any already exposed).
 - `--public` opens the specified ports to anyone. The proxy still strips its own credentials there. Running `expose` again without `--public` makes a port private.
-- `/__cradle/` belongs to the proxy on every host, public ones included: nothing under it reaches a box. A private host answers its login handoff there and **404** for the rest.
-- The root domain serves a splash page at `/`, login at `/__cradle/login`, [access requests](networking-and-services.md#access-requests) at `/__cradle/requests` and the [admin panel](admin-panel.md) at `/__cradle/panel` if it is the endpoint of `--pages`, `/ca.crt` on port **80** in local-CA mode, and **404** elsewhere.
+- `/__cradle/` belongs to the proxy on every host, public ones included: nothing under it reaches a box. A private host answers its sign-in handoff there and **404** for the rest.
+- The root domain serves a splash page at `/`, sign-in at `/__cradle/login`, [access requests](networking-and-services.md#access-requests) at `/__cradle/requests` and the [admin panel](admin-panel.md) at `/__cradle/panel` if it is the endpoint of `--pages`, `/ca.crt` on port **80** in local-CA mode, and **404** elsewhere.
 
 ### Timeouts, Security Headers, and Error Pages
 
@@ -93,14 +93,14 @@ The proxy looks for a token in `X-Cradle-Authorization` or `X-Exedev-Authorizati
 
 | The request has | A browser that opens a page | Any other client |
 | :--- | :--- | :--- |
-| No credential | is sent to the login page | **401** |
+| No credential | is sent to the sign-in page | **401** |
 | A wrong or expired token | **401** | **401** |
-| A session without a grant | is sent to the login page | **403** |
+| A session without a grant | is sent to the sign-in page | **403** |
 | A token without a grant | **403** | **403** |
 
-### Browser Login Flow
+### Browser Sign-in Flow
 
-1. A browser follows the login link of a token, or is sent to the login page at `https://<root>/__cradle/login`.
+1. A browser follows the sign-in link of a token, or is sent to the sign-in page at `https://<root>/__cradle/login`.
 2. The root domain remembers up to **8** identities in an encrypted session cookie. It redirects to the target host with a **1-minute** one-time ticket.
 3. The target host exchanges the ticket for a session cookie of its own, which works on no other host. It lasts **30 days**, or until the token expires.
 4. Removing a grant or a token takes effect within seconds, regardless of existing cookies. Connections that are already open stay open.

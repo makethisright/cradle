@@ -76,6 +76,9 @@ its machine ID and SSH host keys (keep, the default) or generates new ones.
 Its hostname follows a new name. On a terminal, prompts for unspecified flags.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := id.validate(); err != nil {
+				return err
+			}
 			in, from, err := openExport(args)
 			if err != nil {
 				return err
@@ -109,12 +112,11 @@ only with --credentials. On a terminal, prompts for unspecified flags.`,
 		Args:              cobra.ExactArgs(2),
 		ValidArgsFunction: completeBox,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := dupID.validate(); err != nil {
+				return err
+			}
 			from := boxName(args[0])
-			if !interactive() {
-				if err := dupID.validate(); err != nil {
-					return err
-				}
-			} else {
+			if interactive() {
 				if err := dupID.ask(cmd); err != nil {
 					return err
 				}

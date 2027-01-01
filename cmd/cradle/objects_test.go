@@ -176,6 +176,8 @@ func TestRunCLIExitCodes(t *testing.T) {
 	}{
 		{[]string{"-V"}, 0},
 		{[]string{"--version"}, 0},
+		{[]string{"box"}, 0},
+		{[]string{"box", "help"}, 0},
 		{[]string{"--unknown-flag"}, 2},
 		{[]string{"nonexistent"}, 2},
 		{[]string{"box", "ls"}, 2},
@@ -184,6 +186,7 @@ func TestRunCLIExitCodes(t *testing.T) {
 		{[]string{"token", "new", "web"}, 2},
 		{[]string{"box", "list", "--tenant", "a", "-A"}, 2},
 		{[]string{"box", "duplicate", "--machine-id", "bad", "a", "b"}, 2},
+		{[]string{"box", "import", "--machine-id", "bad", "/nope"}, 2},
 		{[]string{"daemon", "--endpoint", "not-an-endpoint"}, 2},
 		{[]string{"run", "web"}, 2},
 		{[]string{"run", "web", "echo", "hi"}, 2},

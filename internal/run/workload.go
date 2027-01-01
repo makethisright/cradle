@@ -300,12 +300,12 @@ func finishReseed(st box.Store, b *box.Record) error {
 //   - w.Image is the same name, but now resolves to another image (see
 //     moved), unless the disk is kept as above. pinned is then w.Image
 //     pinned to that image, for the reseed to pull.
-//   - `cradle reseed` asked for it (see MarkReseed): if the name now
+//   - `cradle box reseed` asked for it (see MarkReseed): if the name now
 //     resolves to another image, or always with --force. Unlike a start,
 //     it waits for the registry, fails if it can't reach it, and
 //     overrides keep.
 //
-// While b.FillFrom is set, only `cradle reseed --force --destructive` does:
+// While b.FillFrom is set, only `cradle box reseed --force --destructive` does:
 // another reseed would destroy the disk the volumes still fill from.
 func reseedWhy(ctx context.Context, st box.Store, name string, w conf.Workload, b *box.Record) (why, pinned string, err error) {
 	if w.Image == "" {

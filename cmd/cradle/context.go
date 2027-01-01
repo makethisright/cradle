@@ -61,8 +61,8 @@ func checkContext(cmd *cobra.Command) error {
 	for top.HasParent() && top.Parent().HasParent() {
 		top = top.Parent()
 	}
-	if top.GroupID == "host" || top.Name() == cobra.ShellCompRequestCmd || top.Name() == cobra.ShellCompNoDescRequestCmd || cmd.Name() == "context" {
-		return nil // context mends it
+	if top.GroupID == "host" || top.Name() == cobra.ShellCompRequestCmd || top.Name() == cobra.ShellCompNoDescRequestCmd || cmd.Name() == "context" || cmd.HasSubCommands() {
+		return nil // context mends it; bare group commands only print help
 	}
 	_, _, err := currentTenant()
 	return err

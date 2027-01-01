@@ -49,17 +49,17 @@ type Defaults struct {
 	Env   []string `json:"env,omitempty"`
 	Cwd   string   `json:"cwd,omitempty"`
 	RunAs string   `json:"run_as,omitempty"`
-	// User is who `cradle exec` runs as, from the image's login-user label;
+	// User is who `cradle box run` runs as, from the image's login-user label;
 	// empty means root.
 	User string `json:"user,omitempty"`
-	// Expose is what `cradle expose` serves by default, from the image's
+	// Expose is what `cradle box expose` serves by default, from the image's
 	// cyac.nullvoid.space/expose.<name>=<port> labels.
 	Expose map[string]int `json:"expose,omitempty"`
 	// Credentials are the credentials the image asks for, from its
 	// cyac.nullvoid.space/credential.<name> labels, sorted.
 	Credentials []string `json:"credentials,omitempty"`
 	// CredentialAbout is what those labels say about each credential,
-	// for `cradle credential ls <box>`; a label without a value has none.
+	// for `cradle credential list <box>`; a label without a value has none.
 	CredentialAbout map[string]string `json:"credential_about,omitempty"`
 	// KeepRoot is the image's cyac.nullvoid.space/root=keep label: a disk
 	// seeded from it is never reseeded when the workload's image changes,
@@ -86,7 +86,7 @@ type Defaults struct {
 //	                               Record.Defaults of a root disk; never changed
 //	<dir>/disks/<name>/image.json  the whole Record, for exports, and for disks
 //	                               without cradle:record
-//	<dir>/disks/<name>/reseed      a reseed `cradle reseed` asked for
+//	<dir>/disks/<name>/reseed      a reseed `cradle box reseed` asked for
 //	<dir>/run/<name>/              runtime files while running (initrd, sockets)
 //	<dir>/logs/<name>.console.log  console, across runs
 //	<dir>/tmp/                     scratch: unpacked images, disks mounted on the host

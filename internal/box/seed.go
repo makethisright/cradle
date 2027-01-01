@@ -24,7 +24,7 @@ import (
 	"github.com/makethisright/cradle/internal/api"
 )
 
-// loginUserLabels name the user `cradle exec` logs in as, in order of
+// loginUserLabels name the user `cradle box run` logs in as, in order of
 // precedence. exe.dev's label makes exeuntu land as exedev, as it does there.
 var (
 	loginUserLabels = []string{"cyac.nullvoid.space/login-user", "exe.dev/login-user"}
