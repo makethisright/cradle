@@ -329,7 +329,7 @@ func onlyNetwork(patch api.Patch, box string) error {
 // objectCmds are the commands that manage networks, services, portals, routes,
 // and tenants.
 func objectCmds() []*cobra.Command {
-	network := &cobra.Command{Use: "network", GroupID: "network", Short: "Manage networks"}
+	network := groupCmd("network", "network", "Manage networks")
 	network.AddCommand(
 		listCmd(conf.KindNetwork, "network", "ROUTES", "Route"),
 		createCmd(conf.KindNetwork, "network", nil, nil),
@@ -397,12 +397,10 @@ Open connections stay open unless the network has no route left.`,
 }
 
 func tenantCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use: "tenant", GroupID: "network", Short: "Manage tenants",
-		Long: `Manages tenants. Each has boxes, networks, and services of its own, which cannot
+	cmd := groupCmd("tenant", "network", "Manage tenants")
+	cmd.Long = `Manages tenants. Each has boxes, networks, and services of its own, which cannot
 reach another tenant's. Each new tenant starts with a sealed "default" network.
-cradle context sets the active tenant.`,
-	}
+cradle context sets the active tenant.`
 	each := func(use, short, method string) *cobra.Command {
 		return &cobra.Command{
 			Use:               use + " <tenant>",

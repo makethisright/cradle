@@ -33,7 +33,7 @@ cradle-proxy serve --site boxes.example.com=unix:/run/cradle/links/local.sock
 - The domain and HTTPS port must be the same as in the daemon's `--endpoint`, which the links that `cradle` prints come from.
 - It asks the source of each site every **5 seconds** for the exposed ports, the grants, and the SHA-256 hashes of active tokens. It stops using a source that hasn't answered for **15 seconds**.
 - For each new backend connection (pooled up to **16** idle connections per host, **90s** idle timeout), the daemon opens the target socket inside the box over vsock and passes the file descriptor over `SCM_RIGHTS`.
-- It keeps certificates, and the key of its session cookies (`session.key`), in the `--state` directory. Without that key, everybody has to log in again.
+- It keeps certificates, and the key of its session cookies (`session.key`), in the `--state` directory. Without that key, everybody has to sign in again.
 - Exposed ports are stored in `/var/lib/cradle/state.db` (root-readable only).
 
 ### Exposing Ports

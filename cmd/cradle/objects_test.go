@@ -181,6 +181,15 @@ func TestRunCLIExitCodes(t *testing.T) {
 		{[]string{"--version"}, 0},
 		{[]string{"--unknown-flag"}, 2},
 		{[]string{"nonexistent"}, 2},
+		{[]string{"box", "ls"}, 2},
+		{[]string{"box", "typo"}, 2},
+		{[]string{"network", "rm", "dev"}, 2},
+		{[]string{"token", "new", "web"}, 2},
+		{[]string{"box", "list", "--tenant", "a", "-A"}, 2},
+		{[]string{"box", "duplicate", "--machine-id", "bad", "a", "b"}, 2},
+		{[]string{"daemon", "--endpoint", "not-an-endpoint"}, 2},
+		{[]string{"run", "web"}, 2},
+		{[]string{"run", "web", "echo", "hi"}, 2},
 		{[]string{"box", "set"}, 2},
 		{[]string{"box", "set", "web"}, 2},
 		{[]string{"set", "web"}, 2},
@@ -197,6 +206,7 @@ func TestRunCLIExitCodes(t *testing.T) {
 func TestBoxFallbackAndHiddenShellAlias(t *testing.T) {
 	got := fakeDaemon(t, map[string]string{
 		"/v1/objects/network?tenant=acme": `[{"kind":"network","name":"dev.acme","settings":[]}]`,
+		"/v1/boxes":                       `[{"name":"web.acme","state":{"phase":"running"}}]`,
 	})
 	for _, args := range [][]string{
 		{"start", "web"},
@@ -216,15 +226,73 @@ func TestBoxFallbackAndHiddenShellAlias(t *testing.T) {
 		t.Errorf("got  %q\nwant %q", *got, want)
 	}
 
+	// `cradle shell` and `cradle shell --root` reach the exec endpoint.
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"shell", "web"}, "/v1/boxes/web.acme/exec"},
+		{[]string{"shell", "--root", "web", "id"}, "/v1/boxes/web.acme/exec"},
+	} {
+		*got = nil
+		_ = runCLI(tc.args) // fakeDaemon returns 200 instead of 101 Switching Protocols
+		if len(*got) != 1 || !strings.Contains((*got)[0], tc.want) {
+			t.Errorf("runCLI(%q) requests = %q, want %q", tc.args, *got, tc.want)
+		}
+	}
+
 	root := rootCmd()
-	if args := fallbackBox(root, []string{"shell", "web"}); !slices.Equal(args, []string{"box", "shell", "web"}) {
-		t.Errorf("fallbackBox(shell web) = %q", args)
+	for _, tc := range []struct {
+		in, want []string
+	}{
+		{[]string{"shell", "web"}, []string{"box", "shell", "web"}},
+		{[]string{"help", "start"}, []string{"help", "box", "start"}},
+		{[]string{"help", "shell"}, []string{"help", "box", "shell"}},
+		{[]string{"__complete", "start", ""}, []string{"__complete", "box", "start", ""}},
+		{[]string{"__complete", "sh"}, []string{"__complete", "sh"}},
+		{[]string{"run", "start", "box", "web"}, []string{"run", "start", "box", "web"}},
+		{[]string{"nonexistent"}, []string{"nonexistent"}},
+	} {
+		if args := fallbackBox(root, tc.in); !slices.Equal(args, tc.want) {
+			t.Errorf("fallbackBox(%q) = %q, want %q", tc.in, args, tc.want)
+		}
 	}
-	if args := fallbackBox(root, []string{"run", "start", "box", "web"}); !slices.Equal(args, []string{"run", "start", "box", "web"}) {
-		t.Errorf("fallbackBox(run ...) = %q, want unchanged host run", args)
+
+	// Completion for `cradle start <TAB>` resolves boxes; `cradle sh<TAB>` does not expose `shell`.
+	var compOut strings.Builder
+	compCmd := rootCmd()
+	compCmd.SetOut(&compOut)
+	compCmd.SetErr(io.Discard)
+	compCmd.SetArgs(fallbackBox(compCmd, []string{"__complete", "start", ""}))
+	if err := compCmd.Execute(); err != nil {
+		t.Fatalf("__complete start: %v", err)
 	}
-	if args := fallbackBox(root, []string{"nonexistent"}); !slices.Equal(args, []string{"nonexistent"}) {
-		t.Errorf("fallbackBox(nonexistent) = %q, want unchanged", args)
+	if !strings.Contains(compOut.String(), "web\trunning") {
+		t.Errorf("__complete start output = %q, want box completion", compOut.String())
+	}
+
+	compOut.Reset()
+	compCmd = rootCmd()
+	compCmd.SetOut(&compOut)
+	compCmd.SetErr(io.Discard)
+	compCmd.SetArgs(fallbackBox(compCmd, []string{"__complete", "sh"}))
+	if err := compCmd.Execute(); err != nil {
+		t.Fatalf("__complete sh: %v", err)
+	}
+	if strings.Contains(compOut.String(), "shell") {
+		t.Errorf("__complete sh leaked shell alias: %q", compOut.String())
+	}
+
+	// `cradle help start` shows box start help.
+	var helpOut strings.Builder
+	helpCmd := rootCmd()
+	helpCmd.SetOut(&helpOut)
+	helpCmd.SetArgs(fallbackBox(helpCmd, []string{"help", "start"}))
+	if err := helpCmd.Execute(); err != nil {
+		t.Fatalf("help start: %v", err)
+	}
+	if !strings.Contains(helpOut.String(), "cradle box start <box>") {
+		t.Errorf("help start output = %q", helpOut.String())
 	}
 
 	for _, helpArgs := range [][]string{{"box", "--help"}, {"box", "run", "--help"}} {

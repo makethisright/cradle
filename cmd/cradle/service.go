@@ -52,19 +52,17 @@ func flagOf(key string) string {
 }
 
 func serviceCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use: "service", GroupID: "network", Short: "Manage services",
-		Long: `Manages services: where the routes of networks lead. A service is a prefab
+	cmd := groupCmd("service", "network", "Manage services")
+	cmd.Long = `Manages services: where the routes of networks lead. A service is a prefab
 (--type) or systemd units of your own (--unit), in a network namespace of its
 own. With --exit, it forwards traffic, such as a VPN. Without, it accepts
 connections itself. The service "direct", which leaves through the host, always
-exists.`,
-		Example: `  cradle secret set nanogpt
+exists.`
+	cmd.Example = `  cradle secret set nanogpt
   cradle service create nanogpt --type inject --upstream https://nano-gpt.com/api/v1 \
     --scheme Bearer --value-file secret:nanogpt
   cradle attach service:nanogpt direct      # what it reaches the upstream by
-  cradle attach dev nanogpt                 # http://nanogpt.cyac.internal`,
-	}
+  cradle attach dev nanogpt                 # http://nanogpt.cyac.internal`
 	cmd.AddCommand(
 		listCmd(conf.KindService, "service", "TYPE\tUNITS\tEXIT\tROUTES", "Type", "Unit", "Exit", "Route"),
 		createCmd(conf.KindService, "service", nil, nil),

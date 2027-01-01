@@ -18,11 +18,7 @@ func portalPath(name, suffix string) string {
 }
 
 func portalCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:     "portal",
-		GroupID: "network",
-		Short:   "Manage egress policy portals",
-	}
+	cmd := groupCmd("portal", "network", "Manage egress policy portals")
 
 	setModeCmd := setCmd(conf.KindPortal, "portal")
 	var setReason string
@@ -107,7 +103,7 @@ func portalObservedCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&denied, "denied", false, "List only denied observations")
 	cmd.Flags().BoolVar(&ips, "ips", false, "List only direct-IP attempts bypassing DNS")
 	cmd.Flags().StringVar(&search, "search", "", "Filter by target substring")
-	cmd.Flags().StringVar(&sortBy, "sort", "last_seen", "Sort order: last_seen, hits, or target (default: last_seen)")
+	cmd.Flags().StringVar(&sortBy, "sort", "last_seen", "Sort order: last_seen, hits, or target")
 	return cmd
 }
 
@@ -207,6 +203,6 @@ func portalAuditCmd() *cobra.Command {
 			return w.Flush()
 		},
 	}
-	cmd.Flags().IntVar(&limit, "limit", 50, "Maximum number of entries (default: 50)")
+	cmd.Flags().IntVar(&limit, "limit", 50, "Maximum number of entries")
 	return cmd
 }

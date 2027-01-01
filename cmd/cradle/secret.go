@@ -18,15 +18,13 @@ import (
 
 // secretCmd is `cradle secret`.
 func secretCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use: "secret", GroupID: "access", Short: "Manage service secrets",
-		Long: `Manages secrets used by services. Where a service takes a file, such as
+	cmd := groupCmd("secret", "access", "Manage service secrets")
+	cmd.Long = `Manages secrets used by services. Where a service takes a file, such as
 --value-file, secret:<secret> refers to the secret in the service's tenant.
-Boxes do not receive secrets; they use credentials instead.`,
-		Example: `  cradle secret set nanogpt
+Boxes do not receive secrets; they use credentials instead.`
+	cmd.Example = `  cradle secret set nanogpt
   cradle service create nanogpt --type inject --upstream https://nano-gpt.com/api/v1 \
-    --scheme Bearer --value-file secret:nanogpt`,
-	}
+    --scheme Bearer --value-file secret:nanogpt`
 	path := func(arg string) string { return "/v1/secrets/" + url.PathEscape(boxName(arg)) }
 
 	var in tenants

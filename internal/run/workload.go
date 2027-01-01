@@ -315,7 +315,7 @@ func reseedWhy(ctx context.Context, st box.Store, name string, w conf.Workload, 
 	mark := strings.TrimSpace(string(asked))
 	switch {
 	case mark == "destructive" || mark == "force" && b.FillFrom == "":
-		return "cradle reseed --force", "", nil
+		return "cradle box reseed --force", "", nil
 	case b.FillFrom != "":
 		box.Logf(ctx, "not checking whether to reseed %s: its previous disk still holds data not yet copied to its volumes", name)
 		return "", "", nil
@@ -328,7 +328,7 @@ func reseedWhy(ctx context.Context, st box.Store, name string, w conf.Workload, 
 			box.Logf(ctx, "%s still resolves to %s; not reseeding %s", w.Image, id, name)
 			return "", "", os.Remove(reseedPath(st, name))
 		}
-		return fmt.Sprintf("cradle reseed: %s now resolves to %s", w.Image, id), "", nil
+		return fmt.Sprintf("cradle box reseed: %s now resolves to %s", w.Image, id), "", nil
 	case !errors.Is(err, os.ErrNotExist):
 		return "", "", err
 	}

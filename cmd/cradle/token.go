@@ -16,11 +16,7 @@ const defaultExpiry = "90d"
 
 // tokenCmd is `cradle token`.
 func tokenCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:     "token",
-		GroupID: "access",
-		Short:   "Manage the tokens that open exposed hosts",
-	}
+	cmd := groupCmd("token", "access", "Manage the tokens that open exposed hosts")
 
 	list := &cobra.Command{
 		Use:               "list [<box> [<port-name>]]",
@@ -150,7 +146,7 @@ func printToken(t api.Token) {
 	}
 	fmt.Printf("  token: %s\n", t.Secret)
 	if t.Login != "" {
-		fmt.Printf("  login: %s\n", t.Login)
+		fmt.Printf("  sign-in: %s\n", t.Login)
 	}
 	for _, h := range t.Hosts {
 		fmt.Printf("  opens: %s\n", h)

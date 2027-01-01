@@ -48,7 +48,7 @@ func currentTenant() (tenant, from string, err error) {
 		tenant = strings.TrimSpace(string(b))
 	}
 	if !conf.ValidName(tenant) {
-		return "", "", fmt.Errorf("%s: %q can't name a tenant; set one with cradle context <tenant>", from, tenant)
+		return "", "", fmt.Errorf("%s: %q cannot name a tenant; set one with cradle context <tenant>", from, tenant)
 	}
 	return tenant, from, nil
 }

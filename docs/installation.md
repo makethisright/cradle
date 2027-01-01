@@ -152,7 +152,7 @@ CI (`.github/workflows/go.yml`) builds `.#cradle` and runs `gofmt`, `go vet`, `g
 - `cradle-init` initramfs under QEMU (TCG) with the flake kernel (busybox in all three modes and a NixOS disk).
 - Exec agent protocol over a pipe.
 - The daemon's units, live route changes and a reboot, in a systemd 259 container without VMs.
-- On a NixOS host with KVM and ZFS, with an Alpine image in `command` mode: seeding a box, `cradle exec`, the `direct` service and DNS, exposed ports with tokens and browser login, access requests from a VM, exporting and importing a box, restarting the daemon under running boxes, `cradle rm --purge`, a local CA, access to the socket as a member of the `cradle` group, a box with a volume, a clean stop, and `cradle kill`.
+- On a NixOS host with KVM and ZFS, with an Alpine image in `command` mode: seeding a box, `cradle box run`, the `direct` service and DNS, exposed ports with tokens and browser sign-in, access requests from a VM, exporting and importing a box, restarting the daemon under running boxes, `cradle box remove --purge`, a local CA, access to the socket as a member of the `cradle` group, a box with a volume, a clean stop, and `cradle box kill`.
 
 ### Not Tested Yet
 
@@ -170,8 +170,8 @@ CI (`.github/workflows/go.yml`) builds `.#cradle` and runs `gofmt`, `go vet`, `g
 ### Not Built Yet
 
 - API socket authentication (beyond the `SO_PEERCRED` root check on state updates).
-- Terminal resize forwarding in `cradle exec` and the admin panel shell. The guest gets the terminal size once, when the command starts.
-- Exit status propagation in `cradle exec`. The admin panel shell shows it.
+- Terminal resize forwarding in `cradle box run` and the admin panel shell. The guest gets the terminal size once, when the command starts.
+- Exit status propagation in `cradle box run`. The admin panel shell shows it.
 - SSH front door.
 - Cloud Hypervisor `--landlock` confinement.
 - Auto-starting stopped boxes on proxy request.
