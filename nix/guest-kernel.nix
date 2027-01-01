@@ -44,9 +44,12 @@ let
     "CGROUPS"
     "MEMCG"
     "BPF_SYSCALL"
+    "BPF_JIT"
+    "BPF_JIT_ALWAYS_ON"
     "CGROUP_BPF"
-    # Namespaces and seccomp for the Nix build sandbox, bubblewrap and
-    # rootless containers inside a box. x86_64's defconfig leaves USER_NS off.
+    # Namespaces, seccomp and Landlock for the Nix build sandbox, bubblewrap
+    # and rootless containers inside a box. x86_64's defconfig leaves USER_NS
+    # off.
     "NAMESPACES"
     "USER_NS"
     "PID_NS"
@@ -55,6 +58,8 @@ let
     "UTS_NS"
     "SECCOMP"
     "SECCOMP_FILTER"
+    "SECURITY"
+    "SECURITY_LANDLOCK"
     # Tailscale and other VPNs inside a box: a TUN device, policy routing
     # (ip rule), and nftables with the xtables matches iptables-nft uses, so
     # either of tailscale's firewall modes works. Legacy iptables tables
@@ -136,6 +141,14 @@ let
     "PVH"
     "ACPI"
   ];
+
+  # Enabled by defconfig or kvm_guest.config, but unused in cradle boxes:
+  # boxes don't load an SELinux policy and Cloud Hypervisor doesn't expose 9p.
+  disabled = [
+    "SECURITY_SELINUX"
+    "NET_9P"
+    "9P_FS"
+  ];
 in
 stdenv.mkDerivation {
   pname = "cradle-guest-vmlinux";
@@ -152,10 +165,13 @@ stdenv.mkDerivation {
   postPatch = "patchShebangs scripts";
   configurePhase = ''
     make defconfig kvm_guest.config
-    scripts/config ${lib.concatMapStringsSep " " (o: "-e " + o) needed} -d DEBUG_INFO -e DEBUG_INFO_NONE
+    scripts/config ${lib.concatMapStringsSep " " (o: "-e " + o) needed} ${lib.concatMapStringsSep " " (o: "-d " + o) disabled} -d DEBUG_INFO -e DEBUG_INFO_NONE
     make olddefconfig
     for o in ${toString needed}; do
       grep -qx "CONFIG_$o=y" .config || { echo "CONFIG_$o didn't stick (missing dependency?)"; exit 1; }
+    done
+    for o in ${toString disabled}; do
+      ! grep -q "^CONFIG_$o=" .config || { echo "CONFIG_$o stayed enabled"; exit 1; }
     done
   '';
   buildPhase =
