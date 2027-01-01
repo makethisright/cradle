@@ -19,7 +19,7 @@ Not in v1: applying a directory of files, per-tenant limits, a history of change
 
 | Table | Contains |
 | :--- | :--- |
-| `tenants` | Every tenant. `default` always exists. |
+| `tenants` | Every tenant. `default` always exists. Each new tenant starts with a sealed `default` network. |
 | `objects` | Each box, network and service, by kind and full name. |
 | `settings` | The keys and values of each object, in order. |
 | `leases` | The number that each object has in each pool, and when a free number was freed. |
@@ -89,7 +89,7 @@ Names follow the [tenant context](../configuration.md#cli-tenant-context).
 ```sh
 cradle network new dev
 cradle attach dev direct                          # Route=default service:direct
-cradle new web --image ghcr.io/makethisright/cybuntu:latest --cpu 2 --memory 4G --disk 25G --autostart
+cradle new web --network dev --image ghcr.io/makethisright/cybuntu:latest --cpu 2 --memory 4G --disk 25G --autostart
 cradle start web
 
 cradle set web --image ghcr.io/me/web:2           # the image

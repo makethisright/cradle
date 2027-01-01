@@ -59,6 +59,9 @@ const (
 // tenant context is set.
 const DefaultTenant = "default"
 
+// DefaultNetwork is the starter network created for each new tenant.
+const DefaultNetwork = "default"
+
 // DefaultImage is the Image= of a box created without one.
 const DefaultImage = "ghcr.io/makethisright/cybuntu:latest"
 
