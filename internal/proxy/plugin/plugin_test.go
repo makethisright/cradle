@@ -335,13 +335,17 @@ func TestGrants(t *testing.T) {
 // can't be removed.
 func TestRemove(t *testing.T) {
 	d := newDaemon(t, "local=https://x.test")
+	removeAcme := core.Change{
+		Remove:        []conf.Key{{Kind: conf.KindNetwork, Name: "default.acme"}},
+		RemoveTenants: []string{"acme"},
+	}
 	d.change(core.Change{AddTenants: []string{"acme"}})
 	acme := d.grant("oidc:alice", api.Allow{Tenant: "acme"})[0]
-	if _, err := d.objects.Apply(core.Change{RemoveTenants: []string{"acme"}}); err == nil || !strings.Contains(err.Error(), "oidc:alice") {
+	if _, err := d.objects.Apply(removeAcme); err == nil || !strings.Contains(err.Error(), "oidc:alice") {
 		t.Errorf("removed a tenant with a grant: %v", err)
 	}
 	d.must("DELETE", "/v1/grants/"+itoa(acme.ID), nil, nil)
-	d.change(core.Change{RemoveTenants: []string{"acme"}})
+	d.change(removeAcme)
 
 	// Expired tokens/grants do not block tenant removal and are swept on remove.
 	d.change(core.Change{AddTenants: []string{"acme"}})
@@ -350,7 +354,7 @@ func TestRemove(t *testing.T) {
 	if err := d.grants.ExpireToken(tok.ID, time.Now().Add(-time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	d.change(core.Change{RemoveTenants: []string{"acme"}})
+	d.change(removeAcme)
 	if toks, gs, err := d.grants.List(); err != nil || len(toks) != 0 || len(gs) != 0 {
 		t.Errorf("expired tenant grants left behind: toks=%+v gs=%+v err=%v", toks, gs, err)
 	}

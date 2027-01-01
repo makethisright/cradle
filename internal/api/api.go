@@ -11,7 +11,7 @@
 // applied to the host before the daemon answers.
 //
 //	GET    /v1/tenants                     → []string
-//	POST   /v1/tenants/{name}
+//	POST   /v1/tenants/{name}              also creates its sealed default network
 //	DELETE /v1/tenants/{name}
 //	GET    /v1/objects/{kind}[?tenant=<t>] → []Object
 //	GET    /v1/objects/{kind}/{name}       → Object

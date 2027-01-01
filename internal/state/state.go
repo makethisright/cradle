@@ -59,6 +59,7 @@ CREATE TABLE leases (
 	UNIQUE (pool, owner)
 ) STRICT;
 INSERT INTO tenants VALUES ('` + conf.DefaultTenant + `');
+INSERT INTO objects (kind, name, tenant) VALUES ('` + conf.KindNetwork + `', '` + conf.DefaultNetwork + `.` + conf.DefaultTenant + `', '` + conf.DefaultTenant + `');
 `
 
 // schemaVersion counts the changes of the tables.
@@ -113,6 +114,12 @@ func tenants(tx *sql.Tx) (out []string, err error) {
 func addTenant(tx *sql.Tx, name string) error {
 	_, err := tx.Exec(`INSERT INTO tenants (name) VALUES (?) ON CONFLICT DO NOTHING`, name)
 	return err
+}
+
+// defaultNetwork is the starter network created for each new tenant (also
+// seeded for DefaultTenant in schema).
+func defaultNetwork(tenant string) conf.Object {
+	return conf.Object{Kind: conf.KindNetwork, Name: conf.FullName(conf.DefaultNetwork, tenant)}
 }
 
 // objects lists every object, sorted by kind and name.
@@ -300,6 +307,9 @@ func (s *Store) change(live Live, c core.Change, save bool) (*core.Event, error)
 			if err := addTenant(tx, name); err != nil {
 				return err
 			}
+			if err := saveObject(tx, defaultNetwork(name)); err != nil {
+				return err
+			}
 		}
 		for _, k := range c.Remove {
 			if err := removeObject(tx, k); err != nil {
@@ -351,6 +361,10 @@ func changed(before *core.State, c core.Change, types []conf.ServiceType) (*core
 	objs := map[conf.Key]conf.Object{}
 	for _, o := range before.Objects {
 		objs[o.Key()] = o
+	}
+	for _, name := range c.AddTenants {
+		n := defaultNetwork(name)
+		objs[n.Key()] = n
 	}
 	for _, k := range c.Remove {
 		if _, ok := objs[k]; !ok {

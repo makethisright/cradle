@@ -432,7 +432,8 @@ func tenantCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use: "tenant", GroupID: "network", Short: "Manage tenants",
 		Long: `Manages tenants. Each has boxes, networks and services of its own, which can't
-reach another tenant's. cradle context sets the one to work in.`,
+reach another tenant's. Each new tenant starts with a sealed "default" network.
+cradle context sets the one to work in.`,
 	}
 	each := func(use, short, method string) *cobra.Command {
 		return &cobra.Command{
