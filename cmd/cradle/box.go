@@ -87,7 +87,14 @@ run, as when the box's disks are still being prepared.`
 			if len(command) == 0 {
 				command = []string{"/bin/bash", "-l"}
 			}
-			return apiClient().Exec(boxName(args[0]), command, execRoot)
+			code, err := apiClient().Exec(boxName(args[0]), command, execRoot)
+			if err != nil {
+				return err
+			}
+			if code != 0 {
+				return exitCodeError(code)
+			}
+			return nil
 		},
 	}
 	// Flags go before the box; the command's own flags pass through as is.
