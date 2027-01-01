@@ -124,8 +124,8 @@ func servePressure(w http.ResponseWriter, r *http.Request, cfg pressureConfig) {
 
 	balloonActive := false
 	if headroom > 0 {
-		if _, balloon, err := readMemAvailBalloon(cfg.meminfoPath, memBuf); err == nil {
-			balloonActive = balloon > 0
+		if _, balloon, hasBalloon, err := readMemAvailBalloon(cfg.meminfoPath, memBuf); err == nil {
+			balloonActive = !hasBalloon || balloon > 0
 		}
 	}
 
@@ -169,35 +169,35 @@ func servePressure(w http.ResponseWriter, r *http.Request, cfg pressureConfig) {
 		var level string
 		if fullIdx >= 0 {
 			rev := fds[fullIdx].Revents
-			if rev&cfg.psiEvents != 0 {
+			if rev&(unix.POLLERR|unix.POLLHUP|unix.POLLNVAL) != 0 {
+				_ = unix.Close(fullFd)
+				fullFd = -1
+			} else if rev&cfg.psiEvents != 0 {
 				level = "full"
 				if cfg.drainPSI != nil {
 					cfg.drainPSI(fullFd)
 				}
-			} else if rev&(unix.POLLERR|unix.POLLHUP|unix.POLLNVAL) != 0 {
-				_ = unix.Close(fullFd)
-				fullFd = -1
 			}
 		}
 		if someIdx >= 0 {
 			rev := fds[someIdx].Revents
-			if rev&cfg.psiEvents != 0 {
+			if rev&(unix.POLLERR|unix.POLLHUP|unix.POLLNVAL) != 0 {
+				_ = unix.Close(someFd)
+				someFd = -1
+			} else if rev&cfg.psiEvents != 0 {
 				if level == "" {
 					level = "some"
 				}
 				if cfg.drainPSI != nil {
 					cfg.drainPSI(someFd)
 				}
-			} else if rev&(unix.POLLERR|unix.POLLHUP|unix.POLLNVAL) != 0 {
-				_ = unix.Close(someFd)
-				someFd = -1
 			}
 		}
 
 		if level != "" {
-			avail, balloon, err := readMemAvailBalloon(cfg.meminfoPath, memBuf)
+			avail, balloon, hasBalloon, err := readMemAvailBalloon(cfg.meminfoPath, memBuf)
 			if err == nil {
-				balloonActive = balloon > 0
+				balloonActive = !hasBalloon || balloon > 0
 			}
 			if !writePressureEvent(w, rc, &lineBuf, level, avail) {
 				return
@@ -206,12 +206,12 @@ func servePressure(w http.ResponseWriter, r *http.Request, cfg pressureConfig) {
 		}
 
 		if n == 0 && headroom > 0 {
-			avail, balloon, err := readMemAvailBalloon(cfg.meminfoPath, memBuf)
+			avail, balloon, hasBalloon, err := readMemAvailBalloon(cfg.meminfoPath, memBuf)
 			if err != nil {
 				continue
 			}
-			balloonActive = balloon > 0
-			if balloon > 0 && avail < headroom {
+			balloonActive = !hasBalloon || balloon > 0
+			if (!hasBalloon || balloon > 0) && avail < headroom {
 				if !writePressureEvent(w, rc, &lineBuf, "low", avail) {
 					return
 				}
@@ -241,10 +241,11 @@ var (
 
 // readMemAvailBalloon reads MemAvailable and Balloon (in bytes) from a
 // /proc/meminfo-formatted file into buf without heap allocations.
-func readMemAvailBalloon(path string, buf []byte) (avail, balloon uint64, err error) {
+// hasBalloon reports whether a Balloon: line was present (Linux 6.16+).
+func readMemAvailBalloon(path string, buf []byte) (avail, balloon uint64, hasBalloon bool, err error) {
 	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, false, err
 	}
 	defer unix.Close(fd)
 
@@ -258,7 +259,7 @@ func readMemAvailBalloon(path string, buf []byte) (avail, balloon uint64, err er
 			if errors.Is(err, unix.EINTR) {
 				continue
 			}
-			return 0, 0, err
+			return 0, 0, false, err
 		}
 		if n == 0 {
 			break
@@ -289,9 +290,9 @@ func readMemAvailBalloon(path string, buf []byte) (avail, balloon uint64, err er
 		}
 	}
 	if !gotAvail {
-		return 0, 0, errors.New("meminfo: no MemAvailable")
+		return 0, 0, false, errors.New("meminfo: no MemAvailable")
 	}
-	return avail, balloon, nil
+	return avail, balloon, gotBalloon, nil
 }
 
 func parseMemInfoKB(b []byte) (uint64, bool) {

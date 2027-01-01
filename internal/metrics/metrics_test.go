@@ -589,8 +589,106 @@ func TestPressureDeflationAndCooldown(t *testing.T) {
 		}
 	})
 
-	t.Run("concurrent poll and pressure events are race-free", func(t *testing.T) {
+	t.Run("continuing pressure extends cooldown even when balloon is already 0", func(t *testing.T) {
+		var nowMu sync.Mutex
+		now := time.Now()
+		events := make(chan agent.PressureEvent, 4)
+		handled := make(chan struct{}, 4)
+		vm := &fakeBalloonVM{
+			fakeVM:  fakeVM{avail: 550 * MiB},
+			memSize: 4096 * MiB,
+			balloon: 1024 * MiB,
+			watchFn: func(ctx context.Context, _ uint64, onEvent func(agent.PressureEvent)) error {
+				for {
+					select {
+					case <-ctx.Done():
+						return ctx.Err()
+					case ev := <-events:
+						onEvent(ev)
+						handled <- struct{}{}
+					}
+				}
+			},
+		}
+		p := New(fakeObjects{}, vm)
+		p.now = func() time.Time {
+			nowMu.Lock()
+			defer nowMu.Unlock()
+			return now
+		}
+		t.Cleanup(p.stopWatchers)
+
+		p.poll()
+		events <- agent.PressureEvent{Level: "full", MemAvailable: 100 * MiB}
+		<-handled
+		if r := vm.getResizes(); len(r) != 1 || r[0] != 0 {
+			t.Fatalf("initial full resizes = %v, want [0]", r)
+		}
+
+		// 50s later, another "full" event while balloon == 0 must extend cooldown.
+		nowMu.Lock()
+		now = now.Add(50 * time.Second)
+		nowMu.Unlock()
+		events <- agent.PressureEvent{Level: "full", MemAvailable: 100 * MiB}
+		<-handled
+		if r := vm.getResizes(); len(r) != 1 {
+			t.Fatalf("unexpected resize when balloon == 0: %v", r)
+		}
+
+		// 20s later (70s after first event, 20s after second): still in cooldown.
+		nowMu.Lock()
+		now = now.Add(20 * time.Second)
+		nowMu.Unlock()
+		vm.mu.Lock()
+		vm.avail = 3500 * MiB
+		vm.mu.Unlock()
+		p.poll()
+		if r := vm.getResizes(); len(r) != 1 {
+			t.Fatalf("inflated during extended cooldown: %v", r)
+		}
+	})
+
+	t.Run("some and full still deflate when BalloonInfo fails after resize error", func(t *testing.T) {
+		events := make(chan agent.PressureEvent, 4)
+		handled := make(chan struct{}, 4)
+		vm := &fakeBalloonVM{
+			fakeVM:  fakeVM{avail: 550 * MiB},
+			memSize: 4096 * MiB,
+			balloon: 1024 * MiB,
+			watchFn: func(ctx context.Context, _ uint64, onEvent func(agent.PressureEvent)) error {
+				for {
+					select {
+					case <-ctx.Done():
+						return ctx.Err()
+					case ev := <-events:
+						onEvent(ev)
+						handled <- struct{}{}
+					}
+				}
+			},
+		}
+		p := New(fakeObjects{}, vm)
+		t.Cleanup(p.stopWatchers)
+
+		p.poll()
+		// Simulate uncertain balloon state + failing BalloonInfo.
+		p.mu.Lock()
+		p.watches["a"].balloonInit = false
+		p.mu.Unlock()
+		vm.mu.Lock()
+		vm.infoErr = errors.New("vmm busy")
+		vm.mu.Unlock()
+
+		events <- agent.PressureEvent{Level: "full", MemAvailable: 50 * MiB}
+		<-handled
+		if r := vm.getResizes(); len(r) != 1 || r[0] != 0 {
+			t.Fatalf("full with failing BalloonInfo: resizes = %v, want [0]", r)
+		}
+	})
+
+	t.Run("concurrent poll with since update and pressure events is race-free", func(t *testing.T) {
 		events := make(chan agent.PressureEvent, 64)
+		handled := make(chan struct{}, 64)
 		vm := &fakeBalloonVM{
 			fakeVM:  fakeVM{avail: 3500 * MiB},
 			memSize: 4096 * MiB,
@@ -602,6 +700,7 @@ func TestPressureDeflationAndCooldown(t *testing.T) {
 						return ctx.Err()
 					case ev := <-events:
 						onEvent(ev)
+						handled <- struct{}{}
 					}
 				}
 			},
@@ -609,6 +708,7 @@ func TestPressureDeflationAndCooldown(t *testing.T) {
 		p := New(fakeObjects{}, vm)
 		t.Cleanup(p.stopWatchers)
 
+		// Start with guessed since (zero), then update to reported since concurrently.
 		p.poll()
 		var wg sync.WaitGroup
 		wg.Go(func() {
@@ -618,10 +718,63 @@ func TestPressureDeflationAndCooldown(t *testing.T) {
 			}
 		})
 		wg.Go(func() {
+			vm.mu.Lock()
+			vm.since = time.Now().Add(-time.Minute)
+			vm.mu.Unlock()
 			for range 20 {
 				p.poll()
 			}
 		})
 		wg.Wait()
+		for range 40 {
+			<-handled
+		}
+	})
+
+	t.Run("box restart replaces watcher and cancels old one", func(t *testing.T) {
+		var calls atomic.Int32
+		firstStarted := make(chan struct{})
+		firstCanceled := make(chan struct{})
+		secondStarted := make(chan struct{})
+		vm := &fakeBalloonVM{
+			fakeVM:  fakeVM{avail: 550 * MiB, since: time.Now().Add(-time.Minute)},
+			memSize: 4096 * MiB,
+			balloon: 1024 * MiB,
+			watchFn: func(ctx context.Context, _ uint64, _ func(agent.PressureEvent)) error {
+				if calls.Add(1) == 1 {
+					close(firstStarted)
+					<-ctx.Done()
+					close(firstCanceled)
+					return ctx.Err()
+				}
+				close(secondStarted)
+				<-ctx.Done()
+				return ctx.Err()
+			},
+		}
+		p := New(fakeObjects{}, vm)
+		t.Cleanup(p.stopWatchers)
+
+		p.poll()
+		select {
+		case <-firstStarted:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for first watcher start")
+		}
+		vm.mu.Lock()
+		vm.since = time.Now()
+		vm.mu.Unlock()
+		p.poll()
+
+		select {
+		case <-firstCanceled:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for old watcher cancel on box restart")
+		}
+		select {
+		case <-secondStarted:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for new watcher start on box restart")
+		}
 	})
 }

@@ -34,6 +34,8 @@ type Plugin struct {
 	now             func() time.Time
 	pressureBackoff time.Duration
 
+	watchWG sync.WaitGroup
+
 	mu      sync.Mutex
 	watches map[string]*watch // by box, as poll last saw them
 }
@@ -79,6 +81,7 @@ func (p *Plugin) stopWatchers() {
 	for _, cancel := range cancels {
 		cancel()
 	}
+	p.watchWG.Wait()
 }
 
 func (p *Plugin) describe(boxes []api.Box) error {
@@ -222,13 +225,13 @@ func balloonHeadroom(maxBytes uint64) uint64 {
 // created for (not stopped or restarted since w was captured).
 func (p *Plugin) sameRun(name string, w *watch) bool {
 	st := p.boxes.State(name)
-	if st.Phase != api.Running || st.Since.After(w.since) {
+	if st.Phase != api.Running {
 		return false
 	}
 	p.mu.Lock()
-	cur := p.watches[name]
+	ok := p.watches[name] == w && !st.Since.After(w.since)
 	p.mu.Unlock()
-	return cur == w
+	return ok
 }
 
 // initBalloonLocked reconciles w's balloon state from the VMM once per run,
@@ -308,12 +311,17 @@ func (p *Plugin) ensurePressureWatcher(ctx context.Context, name string, w *watc
 	wctx, cancel := context.WithCancel(ctx)
 	w.cancel = cancel
 	w.pressureActive = true
+	p.watchWG.Add(1)
 	p.mu.Unlock()
-	go p.watchPressure(wctx, name, w, headroom)
+	go func() {
+		defer p.watchWG.Done()
+		p.watchPressure(wctx, cancel, name, w, headroom)
+	}()
 }
 
-func (p *Plugin) watchPressure(ctx context.Context, name string, w *watch, headroom uint64) {
+func (p *Plugin) watchPressure(ctx context.Context, cancel context.CancelFunc, name string, w *watch, headroom uint64) {
 	defer func() {
+		cancel()
 		p.mu.Lock()
 		w.pressureActive = false
 		p.mu.Unlock()
@@ -328,7 +336,7 @@ func (p *Plugin) watchPressure(ctx context.Context, name string, w *watch, headr
 		gotEvent := false
 		err := p.boxes.WatchPressure(ctx, name, headroom, func(ev agent.PressureEvent) {
 			gotEvent = true
-			p.handlePressure(name, w, ev)
+			p.handlePressure(ctx, name, w, ev)
 		})
 		if ctx.Err() != nil || !p.sameRun(name, w) {
 			return
@@ -357,41 +365,47 @@ func (p *Plugin) watchPressure(ctx context.Context, name string, w *watch, headr
 	}
 }
 
-func (p *Plugin) handlePressure(name string, w *watch, ev agent.PressureEvent) {
+func (p *Plugin) handlePressure(ctx context.Context, name string, w *watch, ev agent.PressureEvent) {
 	w.resizeMu.Lock()
 	defer w.resizeMu.Unlock()
 
-	if !p.initBalloonLocked(name, w) {
-		return
-	}
-	p.mu.Lock()
-	cur, memSize, minBytes := w.balloon, w.memSize, w.minBytes
-	p.mu.Unlock()
-
-	if cur == 0 {
+	if ctx.Err() != nil || !p.sameRun(name, w) {
 		return
 	}
 
-	var target uint64
-	var deflate bool
 	switch ev.Level {
 	case "full", "some":
-		target, deflate = 0, true
-	case "low":
-		if t, change := nextBalloon(cur, memSize, min(minBytes, memSize), ev.MemAvailable); change && t < cur {
-			target, deflate = t, true
+		inited := p.initBalloonLocked(name, w)
+		p.mu.Lock()
+		noBalloon := w.noBalloon
+		cur := w.balloon
+		if !noBalloon {
+			w.lastPressure = p.now()
 		}
-	default:
-		return
+		p.mu.Unlock()
+		if noBalloon || (inited && cur == 0) {
+			return
+		}
+		p.resizeBalloonLocked(name, w, 0)
+	case "low":
+		if !p.initBalloonLocked(name, w) {
+			return
+		}
+		p.mu.Lock()
+		cur, memSize, minBytes := w.balloon, w.memSize, w.minBytes
+		p.mu.Unlock()
+		if cur == 0 {
+			return
+		}
+		target, change := nextBalloon(cur, memSize, min(minBytes, memSize), ev.MemAvailable)
+		if !change || target >= cur {
+			return
+		}
+		p.mu.Lock()
+		w.lastPressure = p.now()
+		p.mu.Unlock()
+		p.resizeBalloonLocked(name, w, target)
 	}
-	if !deflate {
-		return
-	}
-
-	p.mu.Lock()
-	w.lastPressure = p.now()
-	p.mu.Unlock()
-	p.resizeBalloonLocked(name, w, target)
 }
 
 // deflateBalloon drops the balloon to 0 when a VM's agent stops answering,
