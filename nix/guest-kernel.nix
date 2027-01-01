@@ -143,11 +143,13 @@ let
   ];
 
   # Enabled by defconfig or kvm_guest.config, but unused in cradle boxes:
-  # boxes don't load an SELinux policy and Cloud Hypervisor doesn't expose 9p.
+  # boxes don't load an SELinux policy, Cloud Hypervisor doesn't expose 9p,
+  # and resuming a hibernated image requires pinning the guest kernel per box.
   disabled = [
     "SECURITY_SELINUX"
     "NET_9P"
     "9P_FS"
+    "HIBERNATION"
   ];
 in
 stdenv.mkDerivation {
