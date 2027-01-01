@@ -1140,7 +1140,7 @@ function RemoveBox({ graph, node, remove, ...dialog }) {
       {stopped ? (
         <>
           <p>This deletes the box's settings{ports ? " and stops serving its ports" : ""}.{purge ? "" : " Its disks, credentials and the grants for the whole box are kept, and a new box with this name gets them."}</p>
-          <Checkbox label="Also destroy its disks, credentials and grants" checked={purge} onChange={setPurge} />
+          <Checkbox label="Also delete its disks, credentials and grants" checked={purge} onChange={setPurge} />
           {purge ? <Notice tone="alert">All files in the box are lost. This can't be undone.</Notice> : null}
         </>
       ) : <p>Stop this box first.</p>}

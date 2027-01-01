@@ -65,7 +65,7 @@ This needs the daemon's [`--pages`](proxy-and-auth.md#daemon-and-cli). The NixOS
 cradle token create --allow approve --note laptop
 ```
 
-1. Open the printed login link once in each browser that approves.
+1. Open the printed sign-in link once in each browser that approves.
 2. When an agent shows a link such as `https://<root domain>/__cradle/requests/7`, open it.
 3. Choose **Approve** or **Deny**.
 

@@ -118,18 +118,18 @@ func fallbackBox(root *cobra.Command, args []string) []string {
 	return args
 }
 
-// groupCmd is a parent command that prints help with no arguments and exits 2
-// on unknown subcommands.
+// groupCmd is a parent command that prints help with no arguments (or "help")
+// and exits 2 on unknown subcommands.
 func groupCmd(use, groupID, short string) *cobra.Command {
 	return &cobra.Command{
 		Use:     use,
 		GroupID: groupID,
 		Short:   short,
 		Args: func(cmd *cobra.Command, args []string) error {
-			if len(args) > 0 {
-				return fmt.Errorf("unknown command %q for %q", args[0], cmd.CommandPath())
+			if len(args) == 0 || (len(args) == 1 && args[0] == "help") {
+				return nil
 			}
-			return nil
+			return fmt.Errorf("unknown command %q for %q", args[0], cmd.CommandPath())
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}

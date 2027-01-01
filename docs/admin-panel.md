@@ -8,7 +8,7 @@ The panel is served at `https://<root domain>/__cradle/panel` on the daemon's [`
 cradle token create --tenant default --allow admin --note laptop
 ```
 
-Open the printed login link once in each browser that uses the panel. The token approves no [access requests](networking-and-services.md#access-requests), but whoever has it gets a shell in every box of the tenant and can make their ports public. Don't store it in a box.
+Open the printed sign-in link once in each browser that uses the panel. The token approves no [access requests](networking-and-services.md#access-requests), but whoever has it gets a shell in every box of the tenant and can make their ports public. Don't store it in a box.
 
 - Traffic flows from left to right. A dashed red line marks a missing route or an unserved port. A thick line is a `default` route, and an orange line is a public port.
 - Select a node or line to see its settings and highlight everything upstream and downstream of it.
