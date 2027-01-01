@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	"golang.org/x/term"
@@ -136,8 +137,9 @@ func Unreachable(err error) bool {
 	return ok || errors.Is(err, ErrCutOff)
 }
 
-// Exec runs args in the box with the local terminal attached.
-func (c *Client) Exec(name string, args []string, root bool) error {
+// Exec runs args in the box with the local terminal attached, and returns the
+// command's exit status.
+func (c *Client) Exec(name string, args []string, root bool) (int, error) {
 	req := api.Exec{Args: args, Root: root}
 	fd := int(os.Stdin.Fd())
 	if term.IsTerminal(fd) {
@@ -148,13 +150,34 @@ func (c *Client) Exec(name string, args []string, root bool) error {
 	}
 	conn, br, err := c.upgrade("/v1/boxes/"+url.PathEscape(name)+"/exec", api.ExecUpgrade, req)
 	if err != nil {
-		return fmt.Errorf("exec: %w", err)
+		return 0, fmt.Errorf("exec: %w", err)
 	}
 	defer conn.Close()
 	defer rawTerminal()()
 	go io.Copy(conn, os.Stdin)
-	_, err = io.Copy(os.Stdout, br) // ends when the command exits
-	return err
+	return readExec(br, os.Stdout)
+}
+
+func readExec(r io.Reader, out io.Writer) (int, error) {
+	for {
+		kind, data, code, err := api.ReadExecFrame(r)
+		if err != nil {
+			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+				return 0, fmt.Errorf("exec: %w", ErrCutOff)
+			}
+			return 0, fmt.Errorf("exec: %w", err)
+		}
+		switch kind {
+		case api.ExecData:
+			if len(data) > 0 {
+				if _, err := out.Write(data); err != nil {
+					return 0, err
+				}
+			}
+		case api.ExecExit:
+			return code, nil
+		}
+	}
 }
 
 // detachKey is Ctrl-], as in telnet. ~. at line start also detaches.
@@ -269,6 +292,9 @@ func (c *Client) upgrade(path, token string, in any) (net.Conn, *bufio.Reader, e
 	}
 	if resp.StatusCode != http.StatusSwitchingProtocols {
 		return nil, nil, apiError(resp)
+	}
+	if !strings.EqualFold(strings.TrimSpace(resp.Header.Get("Upgrade")), token) {
+		return nil, nil, fmt.Errorf("unexpected upgrade %q (want %q)", resp.Header.Get("Upgrade"), token)
 	}
 	ok = true
 	return conn, br, nil

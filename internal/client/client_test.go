@@ -1,6 +1,12 @@
 package client
 
-import "testing"
+import (
+	"bytes"
+	"errors"
+	"testing"
+
+	"github.com/makethisright/cradle/internal/api"
+)
 
 func TestURL(t *testing.T) {
 	c := New("/nonexistent")
@@ -51,4 +57,36 @@ func TestEscaper(t *testing.T) {
 	if _, detach := e.filter([]byte(".")); !detach {
 		t.Fatal("split ~. didn't detach")
 	}
+}
+
+func TestReadExec(t *testing.T) {
+	t.Run("output and exit code", func(t *testing.T) {
+		var wire bytes.Buffer
+		_ = api.WriteExecData(&wire, []byte("out1"))
+		_ = api.WriteExecData(&wire, []byte("out2"))
+		_ = api.WriteExecExit(&wire, 7)
+
+		var out bytes.Buffer
+		code, err := readExec(&wire, &out)
+		if err != nil {
+			t.Fatalf("readExec: %v", err)
+		}
+		if code != 7 {
+			t.Errorf("code = %d, want 7", code)
+		}
+		if out.String() != "out1out2" {
+			t.Errorf("out = %q, want %q", out.String(), "out1out2")
+		}
+	})
+
+	t.Run("cut off before exit", func(t *testing.T) {
+		var wire bytes.Buffer
+		_ = api.WriteExecData(&wire, []byte("partial"))
+
+		var out bytes.Buffer
+		_, err := readExec(&wire, &out)
+		if !errors.Is(err, ErrCutOff) {
+			t.Fatalf("err = %v, want ErrCutOff", err)
+		}
+	})
 }
