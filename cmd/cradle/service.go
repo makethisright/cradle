@@ -13,7 +13,7 @@ import (
 	"github.com/makethisright/cradle/internal/servicetype/wireguard"
 )
 
-// serviceTypes are what cradle service new --type can make.
+// serviceTypes are what cradle service create --type can create.
 var serviceTypes = []conf.ServiceType{inject.Type, wireguard.Type, github.Type}
 
 // typeSettings are the flags for Type= and the settings of types. Types can
@@ -24,7 +24,7 @@ func typeSettings(types []conf.ServiceType) []setting {
 		names = append(names, t.Name)
 		about = append(about, t.Name+" is "+t.About)
 	}
-	out := []setting{{flag: "type", key: "Type", usage: "run a prefab instead of units: " + strings.Join(about, "; "), oneOf: names}}
+	out := []setting{{flag: "type", key: "Type", usage: "Run a prefab instead of units: " + strings.Join(about, "; "), oneOf: names}}
 	for _, t := range types {
 		for _, s := range t.Settings {
 			usage := t.Name + ": " + s.Usage
@@ -60,20 +60,20 @@ own. With --exit, it forwards traffic, such as a VPN. Without, it accepts
 connections itself. The service "direct", which leaves through the host, always
 exists.`,
 		Example: `  cradle secret set nanogpt
-  cradle service new nanogpt --type inject --upstream https://nano-gpt.com/api/v1 \
+  cradle service create nanogpt --type inject --upstream https://nano-gpt.com/api/v1 \
     --scheme Bearer --value-file secret:nanogpt
   cradle attach service:nanogpt direct      # what it reaches the upstream by
   cradle attach dev nanogpt                 # http://nanogpt.cyac.internal`,
 	}
 	cmd.AddCommand(
-		lsCmd(conf.KindService, "service", "TYPE\tUNITS\tEXIT\tROUTES", "Type", "Unit", "Exit", "Route"),
-		newCmd(conf.KindService, "service", nil, nil),
+		listCmd(conf.KindService, "service", "TYPE\tUNITS\tEXIT\tROUTES", "Type", "Unit", "Exit", "Route"),
+		createCmd(conf.KindService, "service", nil, nil),
 		setCmd(conf.KindService, "service"),
 		showCmd(conf.KindService, "service"),
-		rmCmd(conf.KindService, "service"),
+		deleteCmd(conf.KindService, "service"),
 		&cobra.Command{
 			Use:               "restart <service>",
-			Short:             "Restart what a service runs, such as after its secret changed",
+			Short:             "Restart a service, such as after its secret changes",
 			Args:              cobra.ExactArgs(1),
 			ValidArgsFunction: completeObject(conf.KindService),
 			RunE: func(_ *cobra.Command, args []string) error {

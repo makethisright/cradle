@@ -100,7 +100,7 @@ func TestContextHostCommands(t *testing.T) {
 			t.Errorf("cradle %v: %v", args, err)
 		}
 	}
-	for _, args := range [][]string{{"ls"}, {"token", "ls"}, {"shell", "web"}} {
+	for _, args := range [][]string{{"box", "list"}, {"token", "list"}, {"box", "run", "web"}} {
 		cmd, _, _ := root.Find(args)
 		if checkContext(cmd) == nil {
 			t.Errorf("cradle %v ran with a bad context", args)

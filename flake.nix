@@ -7,7 +7,7 @@
     # ships Go 1.26-built versions that cannot analyze Go 1.27 packages.
     nixpkgs-tools.url = "github:NixOS/nixpkgs/nixos-26.11";
     # The components and themes of the proxy's pages.
-    cy-design-system.url = "github:makethisright/cy-design-system/109bbea5f72271904d34849c5d8dced03fc67bf6";
+    cy-design-system.url = "github:makethisright/cy-design-system/453c57298a7625b81c80982f3b158ba92a4c6e50";
   };
 
   outputs =

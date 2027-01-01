@@ -342,7 +342,7 @@ func reseedWhy(ctx context.Context, st box.Store, name string, w conf.Workload, 
 		if w.Root == "keep" {
 			reason = "Root=keep"
 		}
-		box.Logf(ctx, "Image= changed from %s to %s, but %s keeps its disk (%s); `cradle reseed --force %s` replaces it",
+		box.Logf(ctx, "Image= changed from %s to %s, but %s keeps its disk (%s); `cradle box reseed --force %s` replaces it",
 			b.Image, w.Image, name, reason, name)
 		return "", "", nil
 	case w.Image != b.Image:
@@ -413,7 +413,7 @@ func (r *Runner) MarkReseed(name string, req api.Reseed) error {
 		case req.Destructive:
 			mark = "destructive"
 		case b.FillFrom != "":
-			return fmt.Errorf("the old disk of %s still holds data not yet copied to its volumes; `cradle reseed --force --destructive %s` discards it", name, name)
+			return fmt.Errorf("the old disk of %s still holds data not yet copied to its volumes; `cradle box reseed --force --destructive %s` discards it", name, name)
 		case req.Force:
 			mark = "force"
 		}
