@@ -29,7 +29,7 @@ cradle detach dev mullvad               # all of dev's routes to mullvad
 
 A name has one route, so attaching it to another service moves it. To move the `default` route, add `--replace`.
 
-Changes apply to running boxes. Open connections stay open, except when an exit is added to or removed from the tenant's router, or `direct` changes. This includes the first and last route to `direct`. The router then restarts, and connections through it break. Removing the last route of a network cuts off its boxes at once, and their connections break. After the first or last route of a network, its boxes also need `cradle restart`; the command lists them.
+Changes apply to running boxes. Open connections stay open, except when an exit is added to or removed from the tenant's router, or `direct` changes. This includes the first and last route to `direct`. The router then restarts, and connections through it break. Removing the last route of a network cuts off its boxes at once, and their connections break. After the first or last route of a network, its boxes also need `cradle box restart`; the command lists them.
 
 What no route allows is dropped. A network with only name routes has an allowlist: other names don't resolve, and other addresses are unreachable. If a service is down, traffic to it is dropped and never takes another route.
 
@@ -55,7 +55,7 @@ An agent in a box can ask for more names. The daemon has an MCP server for each 
 
 Approving a request adds the same routes as `cradle attach`, for **every box of the network**. A request can't move a name that already has a route, and a box in a sealed network can't request anything.
 
-A box that was started by an older `cradle` needs `cradle restart` before it has `init mcp`.
+A box that was started by an older `cradle` needs `cradle box restart` before it has `init mcp`.
 
 ### Approving in a browser
 
@@ -65,7 +65,7 @@ This needs the daemon's [`--pages`](proxy-and-auth.md#daemon-and-cli). The NixOS
 cradle token create --allow approve --note laptop
 ```
 
-1. Open the printed login link once in each browser that approves.
+1. Open the printed sign-in link once in each browser that approves.
 2. When an agent shows a link such as `https://<root domain>/__cradle/requests/7`, open it.
 3. Choose **Approve** or **Deny**.
 
@@ -76,7 +76,7 @@ This token opens no hosts, and a token for hosts can't approve. Don't store one 
 ### On the host
 
 ```sh
-cradle request ls
+cradle request list
 cradle request approve 7
 cradle request deny 7
 ```
@@ -123,7 +123,7 @@ The services' own `Route=` lines say where their traffic goes, so services can b
 `service:direct` is the exit through the host. It exists in every tenant. The host masquerades its traffic (`crgw*` interfaces in `10.44.254.0/24`) and drops the same private ranges as the router. To limit it to one host interface or change its resolver, create a service called `direct`:
 
 ```sh
-cradle service new direct --uplink eth0 --dns 192.168.1.1
+cradle service create direct --uplink eth0 --dns 192.168.1.1
 ```
 
 ### `inject`
@@ -132,7 +132,7 @@ This prefab is an HTTP proxy that adds a header with a secret to every request, 
 
 ```sh
 cradle secret set nanogpt               # asks for the key
-cradle service new nanogpt --type inject --upstream https://nano-gpt.com/api/v1 \
+cradle service create nanogpt --type inject --upstream https://nano-gpt.com/api/v1 \
   --scheme Bearer --value-file secret:nanogpt
 cradle attach service:nanogpt direct    # what it reaches the upstream by
 cradle attach dev nanogpt               # also starts it
@@ -142,7 +142,7 @@ The [admin panel](admin-panel.md#services) does all of this in one form.
 
 Boxes on `dev` then use `http://nanogpt.cyac.internal/...`, and the proxy appends the path to the upstream's.
 
-Without the first route, the proxy returns `502` for every request. `cradle service new`, `cradle attach`, and `cradle service ls` print any routes a prefab still needs.
+Without the first route, the proxy returns `502` for every request. `cradle service create`, `cradle attach`, and `cradle service list` print any routes a prefab still needs.
 
 The upstream must have a public IPv4 address or be another service. The router drops traffic to private addresses without a warning.
 
@@ -167,8 +167,8 @@ A secret belongs to a tenant, and only its services can use it, as `secret:<secr
 ```sh
 cradle secret set nanogpt               # asks for the value, or reads stdin
 cradle secret set nanogpt ./key         # reads a file
-cradle secret ls                        # also shows which services use them
-cradle secret rm nanogpt
+cradle secret list                      # also shows which services use them
+cradle secret unset nanogpt
 ```
 
 - `cradle` stores secrets in `/var/lib/cradle/secrets/<tenant>/<secret>` (directories **0700**, files **0600**) and never displays their values. Secrets can be up to **64 KiB**; a trailing line break is stripped.
@@ -191,7 +191,7 @@ In the example below, `cradle`'s binaries are in `/usr/bin`. On NixOS, use `${co
 
 ```sh
 cradle secret set mullvad ./mullvad.conf
-cradle service new mullvad --type wireguard --config-file secret:mullvad --dns 10.64.0.1
+cradle service create mullvad --type wireguard --config-file secret:mullvad --dns 10.64.0.1
 cradle attach service:mullvad direct
 cradle attach dev mullvad
 ```
@@ -214,7 +214,7 @@ The [admin panel](admin-panel.md#services) does all of this in one form, includi
 If you prefer to manage your own systemd unit instead of `Type=wireguard`:
 
 ```sh
-cradle service new mullvad --unit mullvad.service --exit wg0 --dns 10.64.0.1
+cradle service create mullvad --unit mullvad.service --exit wg0 --dns 10.64.0.1
 cradle attach service:mullvad direct
 ```
 

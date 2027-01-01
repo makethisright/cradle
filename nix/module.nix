@@ -356,7 +356,7 @@ in
       );
       default = { };
       description = ''
-        Endpoints whose proxy is on another host. `cradle expose --endpoint
+        Endpoints whose proxy is on another host. `cradle box expose --endpoint
         <name>` serves a port there. Each has a unit of its own,
         cradle-relay-<name>.service, which connects to that host.
       '';

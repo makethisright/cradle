@@ -17,15 +17,11 @@ import (
 // credentialCmd is `cradle credential`.
 func credentialCmd() *cobra.Command {
 	var tenant string
-	cmd := &cobra.Command{
-		Use:     "credential",
-		GroupID: "access",
-		Short:   "Manage the credentials boxes ask for",
-		Long: `Manages the credentials boxes ask for. A box whose image has the label
-cyac.nullvoid.space/credential.<cname> gets credential <cname> at
-/run/cyac/credentials/<cname> while it runs: its own, or else its tenant's.`,
-	}
-	cmd.PersistentFlags().StringVar(&tenant, "tenant", "", "for every box of this tenant")
+	cmd := groupCmd("credential", "access", "Manage box credentials")
+	cmd.Long = `Manages credentials declared by box images. A box whose image has the label
+cyac.nullvoid.space/credential.<name> receives credential <name> at
+/run/cyac/credentials/<name> while running: its own, or else its tenant's.`
+	cmd.PersistentFlags().StringVar(&tenant, "tenant", "", "Apply to every box of this tenant")
 	cmd.RegisterFlagCompletionFunc("tenant", completeTenant)
 
 	completeCred := func(forSet bool) func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
@@ -49,16 +45,15 @@ cyac.nullvoid.space/credential.<cname> gets credential <cname> at
 		}
 	}
 
-	ls := &cobra.Command{
-		Use:   "ls [--tenant <tenant> | <box>]",
-		Short: "List the credentials boxes can ask for, or those one box's image asks for",
-		Long: `Without a box, lists the credentials of the tenant (default: the context's) and
-its boxes, without their contents. With one, lists the credentials the
-box's image asks for, whose it gets (box, tenant, or unset) and what the
-image says about each.`,
+	list := &cobra.Command{
+		Use:   "list [--tenant <tenant> | <box>]",
+		Short: "List stored credentials or a box image's declared credential slots",
+		Long: `Without a box, lists credentials of the tenant (default: the context's) and
+its boxes, without their values. With a box, lists credentials declared by
+the box's image, their source (box, tenant, or unset), and their descriptions.`,
 		Args: func(_ *cobra.Command, args []string) error {
 			if len(args) > 1 || (len(args) == 1 && tenant != "") {
-				return errors.New("give --tenant or a box, not both")
+				return errors.New("pass --tenant or a box, not both")
 			}
 			return nil
 		},
@@ -80,20 +75,20 @@ image says about each.`,
 				if cr.Box != "" {
 					scope = "box " + cr.Box
 				}
-				fmt.Printf("%-24s %-20s %6d bytes  set %s\n", cr.Name, scope, cr.Size, cr.Modified.Local().Format("2006-01-02 15:04"))
+				fmt.Printf("%-24s %-20s %6d B  set %s\n", cr.Name, scope, cr.Size, cr.Modified.UTC().Format("2006-01-02T15:04:05Z"))
 			}
 			return nil
 		},
 	}
 
 	set := &cobra.Command{
-		Use:   "set (--tenant <tenant> | <box>) <cname> [<file>]",
-		Short: "Store a credential for every box of a tenant, or one box",
-		Long: `Stores <file> (default: stdin) as credential <cname> for every box of the
-tenant, or for one box, over the tenant's.`,
+		Use:   "set (--tenant <tenant> | <box>) <name> [<file>]",
+		Short: "Set a credential for a tenant or box",
+		Long: `Sets credential <name> from <file> (default: stdin) for every box of the
+tenant, or for one box, overriding the tenant's value.`,
 		Args: func(_ *cobra.Command, args []string) error {
 			if _, rest := credentialArgs(tenant, args); len(rest) < 1 || len(rest) > 2 {
-				return errors.New("give --tenant or a box, then <cname> and maybe <file>")
+				return errors.New("pass --tenant or a box, then <name> and optional <file>")
 			}
 			return nil
 		},
@@ -117,12 +112,12 @@ tenant, or for one box, over the tenant's.`,
 		},
 	}
 
-	rm := &cobra.Command{
-		Use:   "rm (--tenant <tenant> | <box>) <cname>",
-		Short: "Remove a credential, from the boxes too",
+	unset := &cobra.Command{
+		Use:   "unset (--tenant <tenant> | <box>) <name>",
+		Short: "Unset a credential and remove it from running boxes",
 		Args: func(_ *cobra.Command, args []string) error {
 			if _, rest := credentialArgs(tenant, args); len(rest) != 1 {
-				return errors.New("give --tenant or a box, then <cname>")
+				return errors.New("pass --tenant or a box, then <name>")
 			}
 			return nil
 		},
@@ -137,7 +132,7 @@ tenant, or for one box, over the tenant's.`,
 		},
 	}
 
-	cmd.AddCommand(ls, set, rm)
+	cmd.AddCommand(list, set, unset)
 	return cmd
 }
 

@@ -1092,7 +1092,7 @@ function BoxDialog({ graph, node, ...dialog }) {
     <Dialog {...dialog} send={send} title={node ? "Edit box" : "New box"} code={node ? `Box ${name}` : `Tenant ${tenant}`} disabled={!complete}>
       {node ? null : <Field label="Name" value={name} onChange={(e) => setName(e.target.value)} data-autofocus="" {...plain} code="Required" placeholder="web" />}
       {options.length ? <Select label="Network" value={form.Network} onChange={(v) => set("Network", v)} options={options.map((n) => ({ value: n, label: n }))} />
-        : <Notice tone="caution">This tenant has no networks yet. Create one with <code>cradle network new {fullName("dev", tenant)}</code>.</Notice>}
+        : <Notice tone="caution">This tenant has no networks yet. Create one with <code>cradle network create {fullName("dev", tenant)}</code>.</Notice>}
       {field({ key: "Image", label: "Image", placeholder: node ? "None, keeps the disk" : graph.defaultImage })}
       {BOX_FIELDS.map(field)}
       <fieldset>
@@ -1140,7 +1140,7 @@ function RemoveBox({ graph, node, remove, ...dialog }) {
       {stopped ? (
         <>
           <p>This deletes the box's settings{ports ? " and stops serving its ports" : ""}.{purge ? "" : " Its disks, credentials and the grants for the whole box are kept, and a new box with this name gets them."}</p>
-          <Checkbox label="Also destroy its disks, credentials and grants" checked={purge} onChange={setPurge} />
+          <Checkbox label="Also delete its disks, credentials and grants" checked={purge} onChange={setPurge} />
           {purge ? <Notice tone="alert">All files in the box are lost. This can't be undone.</Notice> : null}
         </>
       ) : <p>Stop this box first.</p>}
@@ -1273,15 +1273,15 @@ const CredentialActions = ({ name, box, compact }) => {
   );
 };
 
-// Slots lists the credentials that the image of a box declares.
+// Slots lists the credentials that the image of a box declares, if known.
 function Slots({ node }) {
   const { graph, open } = useContext(View);
-  if (!graph.credentials || !node.settings) return null;
+  if (!graph.credentials || !node.settings || !node.credentials) return null;
   const from = { box: "Set for this box", tenant: "Set for all boxes" };
   return (
     <section className="details__section">
       <h3 className="cy-mark">Credentials</h3>
-      {node.credentials?.length ? (
+      {node.credentials.length ? (
         <ul className="slot-list">
           {node.credentials.map((slot) => (
             <li key={slot.name} className="slot-item">
@@ -1302,7 +1302,7 @@ function Slots({ node }) {
             </li>
           ))}
         </ul>
-      ) : <p>{node.credentials ? "The image of this box declares none." : "Unknown. The box shows which ones its image declares after its first start."}</p>}
+      ) : <p>The image of this box declares none.</p>}
     </section>
   );
 }
@@ -1313,8 +1313,9 @@ function Credentials() {
   const boxes = graph.nodes.filter((n) => n.kind === "box" && n.settings);
   const rows = graph.credentials.map(({ name, box, modified }) => {
     const id = box && `box:${box}`;
-    const users = boxes.filter((n) => (id ? n.id === id : true) && n.credentials?.some((slot) => slot.name === name && slot.from === (id ? "box" : "tenant")));
-    return { name, id, box: box ? ownName(box) : ALL, modified, users, at: boxes.find((n) => n.id === id) };
+    const eligible = boxes.filter((n) => !id || n.id === id);
+    const users = eligible.filter((n) => n.credentials?.some((slot) => slot.name === name && slot.from === (id ? "box" : "tenant")));
+    return { name, id, box: box ? ownName(box) : ALL, modified, users, unused: !users.length && eligible.every((n) => n.credentials), at: boxes.find((n) => n.id === id) };
   }).filter((c) => words.every((word) => [c.name, c.box || "all boxes", ...c.users.map((n) => n.name)].join(" ").toLowerCase().includes(word)));
   return (
     <section>
@@ -1326,7 +1327,7 @@ function Credentials() {
           rows={rows.map((c) => ({
             name: c.name, set: new Date(c.modified).toLocaleString("en-GB"),
             box: !c.id ? "All boxes" : c.at ? <Link id={c.id}>{c.box}</Link> : `${c.box} (removed)`,
-            users: c.users.length ? c.users.map((n) => <div key={n.id}><Link id={n.id}>{n.name}</Link></div>) : "nothing",
+            users: c.users.length ? c.users.map((n) => <div key={n.id}><Link id={n.id}>{n.name}</Link></div>) : c.unused ? "nothing" : null,
             actions: !c.id || c.at && canChange(c.at) ? <CredentialActions name={c.name} box={c.box} /> : null,
           }))}
         />

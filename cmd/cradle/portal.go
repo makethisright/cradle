@@ -18,15 +18,11 @@ func portalPath(name, suffix string) string {
 }
 
 func portalCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:     "portal",
-		GroupID: "network",
-		Short:   "Manage egress policy portals",
-	}
+	cmd := groupCmd("portal", "network", "Manage egress policy portals")
 
 	setModeCmd := setCmd(conf.KindPortal, "portal")
 	var setReason string
-	setModeCmd.Flags().StringVar(&setReason, "reason", "", "audit log reason for a mode change")
+	setModeCmd.Flags().StringVar(&setReason, "reason", "", "Audit log reason for a mode change")
 	origRun := setModeCmd.RunE
 	setModeCmd.RunE = func(c *cobra.Command, args []string) error {
 		if c.Flags().Changed("mode") {
@@ -40,16 +36,16 @@ func portalCmd() *cobra.Command {
 	}
 
 	cmd.AddCommand(
-		lsCmd(conf.KindPortal, "portal", "MODE\tROUTES", "Mode", "Route"),
-		newCmd(conf.KindPortal, "portal", nil, nil),
+		listCmd(conf.KindPortal, "portal", "MODE\tROUTES", "Mode", "Route"),
+		createCmd(conf.KindPortal, "portal", nil, nil),
 		setModeCmd,
 		showCmd(conf.KindPortal, "portal"),
-		rmCmd(conf.KindPortal, "portal"),
+		deleteCmd(conf.KindPortal, "portal"),
 		portalObservedCmd(),
 		portalRulesCmd(),
 		portalDecideCmd("allow", conf.ActionAllow, "Allow domains or wildcards on a portal"),
-		portalDecideCmd("deny", conf.ActionDeny, "Reject domains or wildcards on a portal (blocks in both audit and enforce modes)"),
-		portalDecideCmd("clear", conf.ActionClear, "Remove explicit rules from a portal"),
+		portalDecideCmd("deny", conf.ActionDeny, "Deny domains or wildcards on a portal in both audit and enforce modes"),
+		portalDecideCmd("clear", conf.ActionClear, "Clear explicit rules from a portal"),
 		portalAllowObservedCmd(),
 		portalAuditCmd(),
 	)
@@ -98,16 +94,16 @@ func portalObservedCmd() *cobra.Command {
 				}
 				hits := o.AllowedCount + o.AuditedCount + o.DeniedCount
 				fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\t%s\n",
-					o.Kind, target, o.Status, hits, o.LastSeen.Format("2006-01-02 15:04:05Z"), strings.Join(o.Clients, ", "))
+					o.Kind, target, o.Status, hits, o.LastSeen.UTC().Format("2006-01-02T15:04:05Z"), strings.Join(o.Clients, ", "))
 			}
 			return w.Flush()
 		},
 	}
-	cmd.Flags().BoolVar(&undecided, "undecided", false, "only undecided observed domains")
-	cmd.Flags().BoolVar(&denied, "denied", false, "only denied observations")
-	cmd.Flags().BoolVar(&ips, "ips", false, "only direct-to-IP attempts bypassing DNS")
-	cmd.Flags().StringVar(&search, "search", "", "filter by target substring")
-	cmd.Flags().StringVar(&sortBy, "sort", "last_seen", "sort by last_seen, hits, or target")
+	cmd.Flags().BoolVar(&undecided, "undecided", false, "List only undecided observed domains")
+	cmd.Flags().BoolVar(&denied, "denied", false, "List only denied observations")
+	cmd.Flags().BoolVar(&ips, "ips", false, "List only direct-IP attempts bypassing DNS")
+	cmd.Flags().StringVar(&search, "search", "", "Filter by target substring")
+	cmd.Flags().StringVar(&sortBy, "sort", "last_seen", "Sort order: last_seen, hits, or target")
 	return cmd
 }
 
@@ -150,7 +146,7 @@ func portalDecideCmd(use, action, short string) *cobra.Command {
 			}, nil)
 		},
 	}
-	cmd.Flags().StringVar(&reason, "reason", "", "audit log reason for this decision")
+	cmd.Flags().StringVar(&reason, "reason", "", "Audit log reason for this decision")
 	return cmd
 }
 
@@ -174,8 +170,8 @@ func portalAllowObservedCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&enforce, "enforce", false, "also switch the portal to enforce mode")
-	cmd.Flags().StringVar(&reason, "reason", "", "audit log reason")
+	cmd.Flags().BoolVar(&enforce, "enforce", false, "Switch the portal to enforce mode")
+	cmd.Flags().StringVar(&reason, "reason", "", "Audit log reason")
 	return cmd
 }
 
@@ -202,11 +198,11 @@ func portalAuditCmd() *cobra.Command {
 					chg = e.OldValue + " -> (cleared)"
 				}
 				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-					e.OccurredAt.Format("2006-01-02 15:04:05Z"), e.EventType, e.Pattern, chg, e.Actor, e.Source, e.Reason)
+					e.OccurredAt.UTC().Format("2006-01-02T15:04:05Z"), e.EventType, e.Pattern, chg, e.Actor, e.Source, e.Reason)
 			}
 			return w.Flush()
 		},
 	}
-	cmd.Flags().IntVar(&limit, "limit", 50, "maximum number of entries")
+	cmd.Flags().IntVar(&limit, "limit", 50, "Maximum number of entries")
 	return cmd
 }

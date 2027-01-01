@@ -16,15 +16,11 @@ const defaultExpiry = "90d"
 
 // tokenCmd is `cradle token`.
 func tokenCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:     "token",
-		GroupID: "access",
-		Short:   "Manage the tokens that open exposed hosts",
-	}
+	cmd := groupCmd("token", "access", "Manage the tokens that open exposed hosts")
 
-	ls := &cobra.Command{
-		Use:               "ls [<box> [<pname>]]",
-		Short:             "List the tokens that open a box's hosts, or one of them (default: all), with their login links",
+	list := &cobra.Command{
+		Use:               "list [<box> [<port-name>]]",
+		Short:             "List tokens that open a box's hosts, with their sign-in links",
 		Args:              cobra.MaximumNArgs(2),
 		ValidArgsFunction: completeBoxPorts,
 		RunE: func(_ *cobra.Command, args []string) error {
@@ -45,16 +41,16 @@ func tokenCmd() *cobra.Command {
 	var a allow
 	var note string
 	create := &cobra.Command{
-		Use:   "create (--tenant <tenant> | <box> [<pname>] | --allow approve|admin [--tenant <tenant>])",
-		Short: "Make a token for every box of a tenant, a box, or one named port of it, or for approving requests or the admin panel",
-		Long: `Makes a token for every box of the tenant, a box, or one named port of it.
+		Use:   "create (--tenant <tenant> | <box> [<port-name>] | --allow approve|admin [--tenant <tenant>])",
+		Short: "Create a token for a tenant, box, port, approval page, or admin panel",
+		Long: `Creates a token for every box of the tenant, a box, or one named port of it.
 It expires in ` + defaultExpiry + ` unless --expires says otherwise. cradle grant add
-gives it more grants.
+adds more grants to it.
 
-With --allow approve, the token opens no hosts. Whoever has it can approve and
-revoke the access that boxes of the tenant (default: the context's)
-request. With --allow admin, they can use the tenant's admin panel instead.
-Don't store either in a box.`,
+With --allow approve, the token opens no hosts. Whoever holds it can approve
+and deny access requests from boxes of the tenant (default: the context's).
+With --allow admin, they can use the tenant's admin panel instead.
+Do not store either in a box.`,
 		Args:              cobra.MaximumNArgs(2),
 		ValidArgsFunction: completeBoxPorts,
 		RunE: func(_ *cobra.Command, args []string) error {
@@ -71,11 +67,11 @@ Don't store either in a box.`,
 		},
 	}
 	a.flags(create, defaultExpiry)
-	create.Flags().StringVar(&note, "note", "", "what it's for, shown by ls")
+	create.Flags().StringVar(&note, "note", "", "Note shown by cradle token list")
 
 	expire := &cobra.Command{
 		Use:               "expire <id> [<in>]",
-		Short:             "Stop a token working now, or in <in> (<n>d or <n>h); it stays listed until removed",
+		Short:             "Expire a token now or in <in> (<n>d or <n>h); it stays listed until deleted",
 		Args:              cobra.RangeArgs(1, 2),
 		ValidArgsFunction: completeToken,
 		RunE: func(_ *cobra.Command, args []string) error {
@@ -87,7 +83,7 @@ Don't store either in a box.`,
 			if len(args) == 2 {
 				d, err := days(args[1])
 				if err != nil {
-					return fmt.Errorf("bad time %q, want <n>d or <n>h", args[1])
+					return usageErr(fmt.Errorf("invalid duration %q, want <n>d or <n>h", args[1]))
 				}
 				at = time.Now().Add(d)
 			}
@@ -95,9 +91,9 @@ Don't store either in a box.`,
 		},
 	}
 
-	rm := &cobra.Command{
-		Use:               "rm <id>",
-		Short:             "Remove a token and its grants",
+	del := &cobra.Command{
+		Use:               "delete <id>",
+		Short:             "Delete a token and its grants",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeToken,
 		RunE: func(_ *cobra.Command, args []string) error {
@@ -109,15 +105,15 @@ Don't store either in a box.`,
 		},
 	}
 
-	cmd.AddCommand(ls, create, expire, rm)
+	cmd.AddCommand(list, create, expire, del)
 	return cmd
 }
 
-// number is the id of a kind, as "3", or as ls prints it: "#3" or "<kind>:3".
+// number is the id of a kind, as "3", or as list prints it: "#3" or "<kind>:3".
 func number(kind, s string) (string, error) {
 	id := strings.TrimPrefix(strings.TrimPrefix(s, "#"), kind+":")
 	if _, err := strconv.ParseInt(id, 10, 64); err != nil {
-		return "", fmt.Errorf("bad %s id %q", kind, s)
+		return "", usageErr(fmt.Errorf("invalid %s id %q", kind, s))
 	}
 	return id, nil
 }
@@ -130,7 +126,7 @@ func expiry(s string) (time.Time, error) {
 	}
 	d, err := days(s)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("bad expiry %q, want <n>d, <n>h or never", s)
+		return time.Time{}, usageErr(fmt.Errorf("invalid expiry %q, want <n>d, <n>h, or never", s))
 	}
 	return time.Now().Add(d), nil
 }
@@ -150,7 +146,7 @@ func printToken(t api.Token) {
 	}
 	fmt.Printf("  token: %s\n", t.Secret)
 	if t.Login != "" {
-		fmt.Printf("  login: %s\n", t.Login)
+		fmt.Printf("  sign-in: %s\n", t.Login)
 	}
 	for _, h := range t.Hosts {
 		fmt.Printf("  opens: %s\n", h)
