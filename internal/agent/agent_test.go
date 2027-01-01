@@ -1,7 +1,10 @@
 package agent
 
 import (
+	"bufio"
 	"bytes"
+	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -279,4 +282,83 @@ func TestWebSocketRoundTrip(t *testing.T) {
 			t.Fatal("expected oversized frame to fail")
 		}
 	}
+}
+
+func TestWatchPressure(t *testing.T) {
+	t.Run("404 returns ErrUnsupported", func(t *testing.T) {
+		uds := startFakeVMM(t, http.NotFoundHandler())
+		err := WatchPressure(context.Background(), uds, 256<<20, func(PressureEvent) {})
+		if !errors.Is(err, ErrUnsupported) {
+			t.Fatalf("WatchPressure = %v, want ErrUnsupported", err)
+		}
+	})
+
+	t.Run("streams events and passes headroom", func(t *testing.T) {
+		var gotHeadroom string
+		uds := startFakeVMM(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet || r.URL.Path != "/pressure" {
+				http.NotFound(w, r)
+				return
+			}
+			gotHeadroom = r.URL.Query().Get("headroom")
+			w.Header().Set("Content-Type", "application/x-ndjson")
+			w.WriteHeader(http.StatusOK)
+			rc := http.NewResponseController(w)
+			io.WriteString(w, "{\"level\":\"low\",\"mem_available\":200000000}\n")
+			rc.Flush()
+			io.WriteString(w, "\n") // blank line ignored
+			io.WriteString(w, "{\"level\":\"some\",\"mem_available\":150000000}\n")
+			rc.Flush()
+			io.WriteString(w, "{\"level\":\"full\",\"mem_available\":50000000}\n")
+			rc.Flush()
+		}))
+
+		var got []PressureEvent
+		err := WatchPressure(context.Background(), uds, 268435456, func(ev PressureEvent) {
+			got = append(got, ev)
+		})
+		if err != nil {
+			t.Fatalf("WatchPressure: %v", err)
+		}
+		if gotHeadroom != "268435456" {
+			t.Errorf("headroom = %q, want %q", gotHeadroom, "268435456")
+		}
+		want := []PressureEvent{
+			{Level: "low", MemAvailable: 200000000},
+			{Level: "some", MemAvailable: 150000000},
+			{Level: "full", MemAvailable: 50000000},
+		}
+		if len(got) != len(want) {
+			t.Fatalf("got %d events %+v, want %+v", len(got), got, want)
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Errorf("event[%d] = %+v, want %+v", i, got[i], want[i])
+			}
+		}
+	})
+
+	t.Run("oversized line rejected", func(t *testing.T) {
+		uds := startFakeVMM(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/x-ndjson")
+			w.WriteHeader(http.StatusOK)
+			io.WriteString(w, strings.Repeat(" ", maxPressureLine+10)+"\n")
+		}))
+		err := WatchPressure(context.Background(), uds, 0, func(PressureEvent) {})
+		if !errors.Is(err, bufio.ErrTooLong) {
+			t.Fatalf("WatchPressure = %v, want bufio.ErrTooLong", err)
+		}
+	})
+
+	t.Run("unknown level rejected", func(t *testing.T) {
+		uds := startFakeVMM(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/x-ndjson")
+			w.WriteHeader(http.StatusOK)
+			io.WriteString(w, "{\"level\":\"critical\",\"mem_available\":100}\n")
+		}))
+		err := WatchPressure(context.Background(), uds, 0, func(PressureEvent) {})
+		if err == nil || !strings.Contains(err.Error(), "unknown level") {
+			t.Fatalf("WatchPressure = %v, want unknown level error", err)
+		}
+	})
 }

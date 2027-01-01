@@ -4,6 +4,7 @@
 package driver
 
 import (
+	"context"
 	"errors"
 	"net"
 	"net/netip"
@@ -63,6 +64,9 @@ type Runtime interface {
 	// Metrics asks the box what it measures in itself: load, memory and
 	// disks. The box's answer is untrusted.
 	Metrics(m *Machine) (api.Metrics, error)
+	// WatchPressure streams memory-pressure events from the box's agent until
+	// ctx ends or the stream closes.
+	WatchPressure(ctx context.Context, m *Machine, headroom uint64, onEvent func(agent.PressureEvent)) error
 	// WriteFile and RemoveFile change files inside the box.
 	WriteFile(m *Machine, path string, mode, dirMode os.FileMode, data []byte) error
 	RemoveFile(m *Machine, path string) error

@@ -4,6 +4,7 @@
 package agent
 
 import (
+	"bufio"
 	"bytes"
 	"cmp"
 	"context"
@@ -164,6 +165,21 @@ const TCPUpgrade = "cradle-tcp"
 // MaxFileSize is the largest file PUT /files accepts.
 const MaxFileSize = 1 << 20
 
+// maxPressureLine is the maximum byte length of a single NDJSON line from
+// GET /pressure.
+const maxPressureLine = 4 << 10
+
+// ErrUnsupported is returned when an older guest agent does not implement an
+// endpoint (HTTP 404).
+var ErrUnsupported = errors.New("unsupported")
+
+// PressureEvent is one NDJSON line emitted by the guest agent's GET /pressure
+// stream.
+type PressureEvent struct {
+	Level        string `json:"level"`         // "low", "some", "full"
+	MemAvailable uint64 `json:"mem_available"` // bytes
+}
+
 // ExecMessage is a JSON control frame on the /exec WebSocket. Binary frames
 // carry raw PTY input (host to guest) and output (guest to host).
 type ExecMessage struct {
@@ -179,14 +195,28 @@ type ExecMessage struct {
 // dial connects to the agent through the VMM's vsock socket, which speaks
 // Firecracker's CONNECT protocol (Cloud Hypervisor's does too).
 func dial(uds string) (net.Conn, error) {
-	conn, err := net.DialTimeout("unix", uds, 5*time.Second)
+	return dialContext(context.Background(), uds)
+}
+
+func dialContext(ctx context.Context, uds string) (net.Conn, error) {
+	conn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "unix", uds)
 	if err != nil {
 		return nil, err
 	}
-	conn.SetDeadline(time.Now().Add(5 * time.Second))
+	deadline := time.Now().Add(5 * time.Second)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	conn.SetDeadline(deadline)
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	fmt.Fprintf(conn, "CONNECT %d\n", Port)
 	// The VMM answers "OK <port>\n", or hangs up if nothing listens.
-	if line, err := readLine(conn); err != nil || !strings.HasPrefix(line, "OK ") {
+	line, err := readLine(conn)
+	if !stop() {
+		conn.Close()
+		return nil, ctx.Err()
+	}
+	if err != nil || !strings.HasPrefix(line, "OK ") {
 		conn.Close()
 		return nil, errors.New("the box's agent isn't answering (still booting, or a guest kernel without vsock?)")
 	}
@@ -360,6 +390,65 @@ func checkMetrics(m api.Metrics) error {
 		return errors.New("metrics: no root disk")
 	}
 	return nil
+}
+
+// WatchPressure opens a long-lived GET /pressure NDJSON stream to the guest
+// agent behind uds and invokes onEvent for each pressure event until ctx is
+// cancelled or the stream ends. Returns ErrUnsupported on HTTP 404.
+func WatchPressure(ctx context.Context, uds string, headroom uint64, onEvent func(PressureEvent)) error {
+	path := "/pressure"
+	if headroom > 0 {
+		path = fmt.Sprintf("/pressure?headroom=%d", headroom)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://cradle"+path, nil)
+	if err != nil {
+		return err
+	}
+	client := &http.Client{
+		Transport: &http.Transport{
+			DisableKeepAlives:     true,
+			ResponseHeaderTimeout: 5 * time.Second,
+			DialContext:           func(ctx context.Context, _, _ string) (net.Conn, error) { return dialContext(ctx, uds) },
+		},
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("pressure: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return fmt.Errorf("pressure: %w", ErrUnsupported)
+	}
+	if resp.StatusCode != http.StatusOK {
+		data, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return fmt.Errorf("pressure: %s", cmp.Or(strings.TrimSpace(string(data)), resp.Status))
+	}
+
+	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 0, 1024), maxPressureLine)
+	for scanner.Scan() {
+		line := bytes.TrimSpace(scanner.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		var ev PressureEvent
+		if err := json.Unmarshal(line, &ev); err != nil {
+			return fmt.Errorf("pressure: %w", err)
+		}
+		switch ev.Level {
+		case "low", "some", "full":
+		default:
+			return fmt.Errorf("pressure: unknown level %q", ev.Level)
+		}
+		onEvent(ev)
+	}
+	if err := scanner.Err(); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("pressure: %w", err)
+	}
+	return ctx.Err()
 }
 
 // WriteFile atomically writes data to path inside the VM behind uds with

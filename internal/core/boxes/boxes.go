@@ -3,6 +3,7 @@
 package boxes
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/makethisright/cradle/internal/agent"
 	"github.com/makethisright/cradle/internal/api"
 	"github.com/makethisright/cradle/internal/box"
 	"github.com/makethisright/cradle/internal/conf"
@@ -194,6 +196,12 @@ func (b *Boxes) Metrics(name string) (m api.Metrics, err error) {
 		return err
 	})
 	return m, err
+}
+
+func (b *Boxes) WatchPressure(ctx context.Context, name string, headroom uint64, onEvent func(agent.PressureEvent)) error {
+	return b.reach(name, func(rt driver.Runtime, vm *driver.Machine) error {
+		return rt.WatchPressure(ctx, vm, headroom, onEvent)
+	})
 }
 
 func (b *Boxes) Command(name string, args []string, root bool, term string) (cmd *exec.Cmd, err error) {
