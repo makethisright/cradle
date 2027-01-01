@@ -17,24 +17,24 @@ The daemon writes a systemd unit for each object, serves the local API, and sync
 ## Quick Start
 
 ```sh
-cradle network new dev
-cradle attach dev direct                # its boxes reach the internet through the host
-cradle new web --cpu 2 --memory 4G --disk 25G --autostart  # --image defaults to ghcr.io/makethisright/cybuntu:latest
+cradle network create dev
+cradle attach dev direct                    # boxes reach the internet through the host
+cradle box create web --cpu 2 --memory 4G --disk 25G --autostart  # --image defaults to ghcr.io/makethisright/cybuntu:latest
 
-cradle start web                        # seeds the ZFS disk on first start
-cradle set web --memory 8G              # applies when the box restarts
-cradle restart web
-cradle ls                               # the context's tenant (-A: every tenant)
-cradle exec web                         # PTY shell (over vsock)
-cradle console web                      # serial console (Ctrl-] or Enter ~ . detaches)
-cradle expose web app=8000              # https://app.web.default.<domain> (no ports: image defaults)
-cradle expose --public web site=8788    # public port, open to anyone
-cradle token create web --note laptop   # prints secret and browser login URL
-cradle unexpose web site
-cradle request ls                       # names that agents in boxes ask for
-cradle stop web
-cradle kill web                         # cuts its power: unsaved data is lost
-cradle rm web                           # keeps the disks; --purge destroys them
+cradle box start web                        # seeds the ZFS disk on first start
+cradle box set web --memory 8G              # applies when the box restarts
+cradle box restart web
+cradle box list                             # the context's tenant (-A: every tenant)
+cradle box run web                          # PTY shell (over vsock)
+cradle box console web                      # serial console (Ctrl-] or Enter ~ . detaches)
+cradle box expose web app=8000              # https://app.web.default.<domain> (no ports: image defaults)
+cradle box expose --public web site=8788    # public port, open to anyone
+cradle token create web --note laptop       # prints secret and browser sign-in URL
+cradle box unexpose web site
+cradle request list                         # names that agents in boxes ask for
+cradle box stop web
+cradle box kill web                         # cuts power; unsaved data is lost
+cradle box remove web                       # keeps disks; --purge deletes them
 ```
 
 Run `cradle help <command>` for full CLI options, or `cradle completion bash|zsh|fish|powershell` for shell completions.
@@ -71,7 +71,7 @@ The pipeline from settings to running box uses one package per stage. `conf`, `u
 | `internal/credential`, `internal/secret`, `internal/metrics`, `internal/export` | Plugins: credentials for boxes, secrets for services, box metrics, and exporting and importing boxes. |
 | `internal/mcp` | Plugin: the boxes' MCP servers, access requests with their SQLite store, and the page to approve them. |
 | `internal/panel` | Plugin: the admin panel. |
-| `internal/servicetype/inject`, `internal/servicetype/wireguard` | Service types: what `cradle service new --type inject\|wireguard` runs. |
+| `internal/servicetype/inject`, `internal/servicetype/wireguard` | Service types: what `cradle service create --type inject\|wireguard` runs. |
 | `internal/sqlite` | Opens the SQLite databases of the core and the plugins. |
 | `internal/server`, `internal/api`, `internal/httpapi`, `internal/client` | Daemon Unix socket API, and client. |
 | `internal/agent`, `cmd/cradle-init` | Static VM PID 1, initramfs builder, and vsock exec/proxy agent. |

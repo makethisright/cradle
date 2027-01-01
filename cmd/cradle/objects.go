@@ -29,31 +29,31 @@ type setting struct {
 // settings are the flags for each kind of object.
 var settings = map[string][]setting{
 	conf.KindBox: {
-		{flag: "image", key: "Image", usage: "the OCI image its disk is made from (a new box's default is " + conf.DefaultImage + ")"},
-		{flag: "network", key: "Network", usage: "its network"},
-		{flag: "cpu", key: "CPU", usage: "the number of CPUs (default 1)"},
-		{flag: "memory", key: "Memory", usage: "its memory, such as 4G (default 1G)"},
-		{flag: "memory-min", key: "MemoryMin", usage: "how much of its memory the host never takes back (default a quarter)"},
-		{flag: "disk", key: "DiskSize", usage: "the size of its disk, which only grows (default 50G)"},
-		{flag: "data-disk", key: "DataSize", usage: "the size of the disk for its volumes (default --disk)"},
-		{flag: "volume", key: "Volume", usage: "a path to keep when the image changes, besides the image's volumes", many: true},
-		{flag: "env", key: "Env", usage: "an environment variable, as <key>=<value>", many: true},
-		{flag: "workdir", key: "WorkingDirectory", usage: "the directory its command runs in"},
-		{flag: "user", key: "User", usage: "the user its command runs as"},
-		{flag: "exec", key: "Exec", usage: "the command to run instead of the image's"},
-		{flag: "root", key: "Root", usage: "keep or replace the disk when the image changes", oneOf: []string{"keep", "replace"}},
-		{flag: "autostart", key: "Autostart", usage: "start it with the host", yes: "yes"},
+		{flag: "image", key: "Image", usage: "OCI image for the root disk (default: " + conf.DefaultImage + ")"},
+		{flag: "network", key: "Network", usage: "Network for the box"},
+		{flag: "cpu", key: "CPU", usage: "Number of CPUs (default: 1)"},
+		{flag: "memory", key: "Memory", usage: "Memory limit, such as 4G (default: 1G)"},
+		{flag: "memory-min", key: "MemoryMin", usage: "Minimum memory kept by the guest (default: a quarter)"},
+		{flag: "disk", key: "DiskSize", usage: "Root disk size, which only grows (default: 50G)"},
+		{flag: "data-disk", key: "DataSize", usage: "Data disk size for volumes (default: --disk)"},
+		{flag: "volume", key: "Volume", usage: "Path kept across image changes, besides the image's volumes", many: true},
+		{flag: "env", key: "Env", usage: "Environment variable, as <key>=<value>", many: true},
+		{flag: "workdir", key: "WorkingDirectory", usage: "Working directory for the command"},
+		{flag: "user", key: "User", usage: "User the command runs as"},
+		{flag: "exec", key: "Exec", usage: "Command to run instead of the image's"},
+		{flag: "root", key: "Root", usage: "Keep or replace the root disk when the image changes", oneOf: []string{"keep", "replace"}},
+		{flag: "autostart", key: "Autostart", usage: "Start with the host", yes: "yes"},
 	},
 	conf.KindNetwork: {},
 	conf.KindPortal: {
-		{flag: "mode", key: "Mode", usage: "only record unmatched traffic (audit, the default), or reject unmatched traffic by default (enforce)", oneOf: []string{conf.Audit, conf.Enforce}},
+		{flag: "mode", key: "Mode", usage: "Record unmatched traffic (audit) or deny it (enforce) (default: audit)", oneOf: []string{conf.Audit, conf.Enforce}},
 	},
 	conf.KindService: append(typeSettings(serviceTypes),
-		setting{flag: "unit", key: "Unit", usage: "a systemd service of your own to run in its network namespace", many: true},
-		setting{flag: "exit", key: "Exit", usage: "the interface that a unit creates and that traffic leaves by, such as wg0"},
-		setting{flag: "dns", key: "DNS", usage: "the resolver to use through this exit (default 1.1.1.1 and 1.0.0.1)"},
-		setting{flag: "direct", key: "Kind", usage: "leave through the host, without units", yes: "direct"},
-		setting{flag: "uplink", key: "Uplink", usage: "the only host interface that a direct service leaves by"},
+		setting{flag: "unit", key: "Unit", usage: "Systemd service to run in the service's network namespace", many: true},
+		setting{flag: "exit", key: "Exit", usage: "Interface created by a unit for outbound traffic, such as wg0"},
+		setting{flag: "dns", key: "DNS", usage: "Resolver to use through this exit (default: 1.1.1.1 and 1.0.0.1)"},
+		setting{flag: "direct", key: "Kind", usage: "Route through the host without units", yes: "direct"},
+		setting{flag: "uplink", key: "Uplink", usage: "Host interface for a direct service"},
 	),
 }
 
@@ -127,7 +127,7 @@ func change(method, path string, in any) error {
 		return err
 	}
 	for _, b := range out.Restart {
-		fmt.Printf("%s runs without this change until it restarts: cradle restart %s\n", shortName(b), shortName(b))
+		fmt.Fprintf(os.Stderr, "Restart %s to apply this change: cradle box restart %s\n", shortName(b), shortName(b))
 	}
 	for _, s := range slices.Sorted(maps.Keys(out.Unreachable)) {
 		printUnreachable(s, out.Unreachable[s])
@@ -142,20 +142,19 @@ func printUnreachable(service string, hosts []string) {
 		if own, ok := strings.CutSuffix("."+host, "."+conf.Domain); ok {
 			to = strings.TrimPrefix(own, ".")
 			if !conf.ValidName(to) {
-				fmt.Printf("%s can't reach %s: under %s there is only <service>.%s\n", shortName(service), host, conf.Domain, conf.Domain)
+				fmt.Fprintf(os.Stderr, "%s cannot reach %s: under %s there is only <service>.%s\n", shortName(service), host, conf.Domain, conf.Domain)
 				continue
 			}
 		}
-		fmt.Printf("%s has no route to %s yet. To add one: cradle attach service:%s %s\n", shortName(service), host, shortName(service), to)
+		fmt.Fprintf(os.Stderr, "%s has no route to %s. Add one with: cradle attach service:%s %s\n", shortName(service), host, shortName(service), to)
 	}
 }
 
-// newCmd is `cradle new` for a box, and `cradle network new` and so on for the
-// others. prepare completes the settings, and finish runs once the object
-// exists; either can be nil.
-func newCmd(kind, what string, prepare func(patch api.Patch, name string) error, finish func(name string) error) *cobra.Command {
+// createCmd is `cradle <kind> create`. prepare completes the settings, and
+// finish runs once the object exists; either can be nil.
+func createCmd(kind, what string, prepare func(patch api.Patch, name string) error, finish func(name string) error) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:               "new <" + what + ">",
+		Use:               "create <" + what + ">",
 		Short:             "Create a " + what,
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: cobra.NoFileCompletions,
@@ -188,9 +187,9 @@ func newCmd(kind, what string, prepare func(patch api.Patch, name string) error,
 func setCmd(kind, what string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "set <" + what + ">",
-		Short: "Change the settings of a " + what,
-		Long: `Changes the settings whose flags are given, and leaves the others. An empty
-value removes a setting, and a repeatable flag replaces the whole list.`,
+		Short: "Set options on a " + what,
+		Long: `Sets the options whose flags are given and leaves the others unchanged.
+An empty value clears a setting, and a repeatable flag replaces the list.`,
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeObject(kind),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -199,7 +198,7 @@ value removes a setting, and a repeatable flag replaces the whole list.`,
 				return err
 			}
 			if len(patch) == 0 {
-				return errors.New("nothing to change: give a flag")
+				return usageErr(errors.New("nothing to change: pass a flag"))
 			}
 			return change("PATCH", objectPath(kind, args[0], ""), patch)
 		},
@@ -211,7 +210,7 @@ value removes a setting, and a repeatable flag replaces the whole list.`,
 func showCmd(kind, what string) *cobra.Command {
 	return &cobra.Command{
 		Use:               "show <" + what + ">",
-		Short:             "Print the settings of a " + what,
+		Short:             "Show the settings of a " + what,
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeObject(kind),
 		RunE: func(_ *cobra.Command, args []string) error {
@@ -223,17 +222,17 @@ func showCmd(kind, what string) *cobra.Command {
 				fmt.Printf("%s=%s\n", s.Key, s.Value)
 			}
 			if o.Error != "" {
-				fmt.Fprintf(os.Stderr, "\nit can't be used: %s\n", o.Error)
+				fmt.Fprintf(os.Stderr, "\ncannot be used: %s\n", o.Error)
 			}
 			return nil
 		},
 	}
 }
 
-func rmCmd(kind, what string) *cobra.Command {
+func deleteCmd(kind, what string) *cobra.Command {
 	return &cobra.Command{
-		Use:               "rm <" + what + ">",
-		Short:             "Stop and remove a " + what,
+		Use:               "delete <" + what + ">",
+		Short:             "Stop and delete a " + what,
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeObject(kind),
 		RunE: func(_ *cobra.Command, args []string) error {
@@ -242,13 +241,13 @@ func rmCmd(kind, what string) *cobra.Command {
 	}
 }
 
-// lsCmd lists networks or services: their names, and then the values of
-// each of keys, under headers.
-func lsCmd(kind, what, headers string, keys ...string) *cobra.Command {
+// listCmd lists networks, services, or portals: their names, and then the
+// values of each of keys, under headers.
+func listCmd(kind, what, headers string, keys ...string) *cobra.Command {
 	var in tenants
 	cmd := &cobra.Command{
-		Use:   "ls [--tenant <tenant> | -A]",
-		Short: "List " + what + "s (default: the context's)",
+		Use:   "list [--tenant <tenant> | -A]",
+		Short: "List " + what + "s",
 		Args:  cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
 			q, err := in.query()
@@ -282,10 +281,10 @@ func lsCmd(kind, what, headers string, keys ...string) *cobra.Command {
 func printUnusable(objs []api.Object) {
 	for _, o := range objs {
 		if o.Error != "" {
-			fmt.Printf("\n%s can't be used: %s\n", shortName(o.Name), o.Error)
+			fmt.Fprintf(os.Stderr, "\n%s cannot be used: %s\n", shortName(o.Name), o.Error)
 		}
 		if len(o.Unreachable) > 0 {
-			fmt.Println()
+			fmt.Fprintln(os.Stderr)
 			printUnreachable(o.Name, o.Unreachable)
 		}
 	}
@@ -315,7 +314,7 @@ func onlyNetwork(patch api.Patch, box string) error {
 	}
 	switch len(nets) {
 	case 0:
-		return fmt.Errorf("tenant %s has no network: make one with cradle network new <network>", tenant)
+		return fmt.Errorf("tenant %s has no network; create one with cradle network create <network>", tenant)
 	case 1:
 		patch["Network"] = []string{conf.NameOf(nets[0].Name)}
 		return nil
@@ -324,52 +323,21 @@ func onlyNetwork(patch api.Patch, box string) error {
 	for _, n := range nets {
 		names = append(names, conf.NameOf(n.Name))
 	}
-	return fmt.Errorf("give --network: %s", strings.Join(names, ", "))
+	return usageErr(fmt.Errorf("pass --network: %s", strings.Join(names, ", ")))
 }
 
-// objectCmds are the commands that change boxes, networks and services.
+// objectCmds are the commands that manage networks, services, portals, routes,
+// and tenants.
 func objectCmds() []*cobra.Command {
-	start := false
-	newBox := newCmd(conf.KindBox, "box", onlyNetwork, func(name string) error {
-		if !start {
-			return nil
-		}
-		return apiClient().Do("POST", boxPath(name, "/start"), nil, nil)
-	})
-	newBox.Long = `Creates a box. Without --network, it goes into its tenant's only network.
-Its disk is made from the image on its first start. If a removed box of
-the same name left its disk, the new box gets that, and --image has no default.`
-	newBox.Flags().BoolVar(&start, "start", false, "also start it")
-
-	purge := false
-	rmBox := rmCmd(conf.KindBox, "box")
-	rmBox.Long = `Stops a box, stops serving its ports, and removes its settings. Its disks,
-credentials and the grants for all of it stay, unless --purge is given.`
-	rmBox.RunE = func(_ *cobra.Command, args []string) error {
-		query := ""
-		if purge {
-			query = "?purge=yes"
-		}
-		return change("DELETE", objectPath(conf.KindBox, args[0], query), nil)
-	}
-	rmBox.Flags().BoolVar(&purge, "purge", false, "also destroy its disks, credentials and grants")
-
-	set := setCmd(conf.KindBox, "box")
-	set.Long += "\n\nA running box gets its new settings when it restarts."
-	cmds := []*cobra.Command{newBox, set, showCmd(conf.KindBox, "box"), rmBox}
-	for _, c := range cmds {
-		c.GroupID = "box"
-	}
-
 	network := &cobra.Command{Use: "network", GroupID: "network", Short: "Manage networks"}
 	network.AddCommand(
-		lsCmd(conf.KindNetwork, "network", "ROUTES", "Route"),
-		newCmd(conf.KindNetwork, "network", nil, nil),
+		listCmd(conf.KindNetwork, "network", "ROUTES", "Route"),
+		createCmd(conf.KindNetwork, "network", nil, nil),
 		setCmd(conf.KindNetwork, "network"),
 		showCmd(conf.KindNetwork, "network"),
-		rmCmd(conf.KindNetwork, "network"),
+		deleteCmd(conf.KindNetwork, "network"),
 	)
-	return append(cmds, network, serviceCmd(), portalCmd(), attachCmd(), detachCmd(), tenantCmd())
+	return []*cobra.Command{network, serviceCmd(), portalCmd(), attachCmd(), detachCmd(), tenantCmd()}
 }
 
 // routeClient is the kind and name of the object whose routes attach and
@@ -387,10 +355,10 @@ func routeClient(arg string) (kind, name string) {
 func attachCmd() *cobra.Command {
 	replace := false
 	cmd := &cobra.Command{
-		Use:     "attach (<network> | service:<service>) <service> [<dns name>...]",
+		Use:     "attach (<network> | service:<service> | portal:<portal>) <service> [<dns-name>...]",
 		GroupID: "network",
-		Short:   "Let a network's boxes reach a service",
-		Long: `Adds a route to <service> for each <dns name>, or for "default": every name and
+		Short:   "Attach a route from a network, service, or portal to a service",
+		Long: `Adds a route to <service> for each <dns-name>, or for "default": every name and
 address without a route of its own. Without names, an exit gets the default
 route, and any other service gets <service>.cyac.internal.
 
@@ -407,17 +375,17 @@ attaching it to another service moves it there.`,
 			return change("PUT", objectPath(kind, name, "/routes"), api.Attach{Service: args[1], Names: args[2:], Replace: replace})
 		},
 	}
-	cmd.Flags().BoolVar(&replace, "replace", false, "move the default route here if another service has it")
+	cmd.Flags().BoolVar(&replace, "replace", false, "Move the default route here if another service has it")
 	return cmd
 }
 
 func detachCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:     "detach (<network> | service:<service>) <service> [<dns name>...]",
+		Use:     "detach (<network> | service:<service> | portal:<portal>) <service> [<dns-name>...]",
 		GroupID: "network",
-		Short:   "Remove a network's routes to a service (default: all)",
-		Long: `Removes the routes to <service> for each <dns name>, or all of them. Connections
-that are already open stay open, unless a network has no route left.`,
+		Short:   "Detach routes to a service (default: all)",
+		Long: `Removes routes to <service> for each <dns-name>, or all of them.
+Open connections stay open unless the network has no route left.`,
 		Args:              cobra.MinimumNArgs(2),
 		ValidArgsFunction: completeRoute(true),
 		RunE: func(_ *cobra.Command, args []string) error {
@@ -431,8 +399,8 @@ that are already open stay open, unless a network has no route left.`,
 func tenantCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use: "tenant", GroupID: "network", Short: "Manage tenants",
-		Long: `Manages tenants. Each has boxes, networks and services of its own, which can't
-reach another tenant's. cradle context sets the one to work in.`,
+		Long: `Manages tenants. Each has boxes, networks, and services of its own, which cannot
+reach another tenant's. cradle context sets the active tenant.`,
 	}
 	each := func(use, short, method string) *cobra.Command {
 		return &cobra.Command{
@@ -446,8 +414,8 @@ reach another tenant's. cradle context sets the one to work in.`,
 		}
 	}
 	cmd.AddCommand(&cobra.Command{
-		Use:   "ls",
-		Short: "List the tenants",
+		Use:   "list",
+		Short: "List tenants",
 		Args:  cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
 			var names []string
@@ -459,6 +427,6 @@ reach another tenant's. cradle context sets the one to work in.`,
 			}
 			return nil
 		},
-	}, each("new", "Create a tenant", "POST"), each("rm", "Remove a tenant with nothing in it", "DELETE"))
+	}, each("create", "Create a tenant", "POST"), each("delete", "Delete an empty tenant", "DELETE"))
 	return cmd
 }

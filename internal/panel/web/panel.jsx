@@ -1092,7 +1092,7 @@ function BoxDialog({ graph, node, ...dialog }) {
     <Dialog {...dialog} send={send} title={node ? "Edit box" : "New box"} code={node ? `Box ${name}` : `Tenant ${tenant}`} disabled={!complete}>
       {node ? null : <Field label="Name" value={name} onChange={(e) => setName(e.target.value)} data-autofocus="" {...plain} code="Required" placeholder="web" />}
       {options.length ? <Select label="Network" value={form.Network} onChange={(v) => set("Network", v)} options={options.map((n) => ({ value: n, label: n }))} />
-        : <Notice tone="caution">This tenant has no networks yet. Create one with <code>cradle network new {fullName("dev", tenant)}</code>.</Notice>}
+        : <Notice tone="caution">This tenant has no networks yet. Create one with <code>cradle network create {fullName("dev", tenant)}</code>.</Notice>}
       {field({ key: "Image", label: "Image", placeholder: node ? "None, keeps the disk" : graph.defaultImage })}
       {BOX_FIELDS.map(field)}
       <fieldset>

@@ -11,11 +11,11 @@ browser ──► VPS: cradle-proxy serve ◄── home: cradle-proxy relay ─
 An endpoint is a root domain that the daemon serves ports at, with a name. The home host has one for its own proxy (`local` with the NixOS module) and one for each remote proxy. `--endpoint` says where a port is served, and can be repeated:
 
 ```sh
-cradle expose --endpoint public web app=8000                     # only at the endpoint public
-cradle expose --endpoint local --endpoint public web app=8000    # at both
-cradle unexpose --endpoint public web app                        # no longer at public
-cradle token create --endpoint public web --note phone           # a token for public, with its login URL
-cradle routes                                                    # every URL
+cradle box expose --endpoint public web app=8000                     # only at the endpoint public
+cradle box expose --endpoint local --endpoint public web app=8000    # at both
+cradle box unexpose --endpoint public web app                        # no longer at public
+cradle token create --endpoint public web --note phone               # a token for public, with its sign-in URL
+cradle route list                                                    # every URL
 ```
 
 - Without `--endpoint`, `expose`, `token create` and `grant add` use the first endpoint of the daemon, and `unexpose` uses all of them.
