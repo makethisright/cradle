@@ -133,7 +133,7 @@ in
         theme = cfg.proxy.theme.default;
         panelThemes = cfg.proxy.theme.selectable;
       };
-      defaultText = lib.literalMD "the flake's `cradle`, built with `proxy.theme`";
+      defaultText = lib.literalMD "the flake's `default` package (`cradle` combined with `pages`), built with `proxy.theme`";
       description = "The cradle package. Its wrapper already carries cloud-hypervisor, iproute2, nftables and friends.";
     };
 

@@ -209,7 +209,7 @@ Some settings would give a visitor the host. For example, `ValueFile=/etc/shadow
 | `internal/panel` | The plugin: makes the graph from `core.State`, and has the handlers. |
 | `internal/secret` | Another plugin: the store, `cradle secret`, and the checks for services and tenants. |
 | `internal/panel/web` | The page: React, which the design system already uses, with `@xyflow/react` for the graph and `@dagrejs/dagre` for the layout, and `@xterm/xterm` for the terminal. |
-| `nix/pages.nix` | Builds the page into one script and one stylesheet, which the daemon embeds. Nothing is loaded from other hosts. |
+| `nix/pages.nix` | Builds the page into one script and one stylesheet under `share/cradle/pages/panel`, embedded by the default build (`-tags embedpages`) or loaded from `CRADLE_PAGES`/disk by standalone builds. Nothing is loaded from other hosts. |
 
 `core.Boxes` gets `List` (which includes plugin-added box details such as port URLs and whether the box is unresponsive) and `Command` (for the shell).
 
