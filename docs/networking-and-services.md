@@ -166,7 +166,7 @@ This prefab is a GitHub API and Git Smart HTTP proxy (`cradle-github`) that hand
 
 ```sh
 cradle secret set gh-oauth-secret       # GitHub OAuth App or GitHub App client secret
-cradle service new github --type github \
+cradle service create github --type github \
   --client-id Ov23li... \
   --client-secret-file secret:gh-oauth-secret
 cradle attach service:github direct     # reaches github.com, api.github.com, uploads.github.com

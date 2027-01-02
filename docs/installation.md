@@ -171,7 +171,6 @@ CI (`.github/workflows/go.yml`) builds `.#cradle` and runs `gofmt`, `go vet`, `g
 
 - API socket authentication (beyond the `SO_PEERCRED` root check on state updates).
 - Terminal resize forwarding in `cradle box run` and the admin panel shell. The guest gets the terminal size once, when the command starts.
-- Exit status propagation in `cradle box run`. The admin panel shell shows it.
 - SSH front door.
 - Cloud Hypervisor `--landlock` confinement.
 - Auto-starting stopped boxes on proxy request.
