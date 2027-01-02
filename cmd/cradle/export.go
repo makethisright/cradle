@@ -17,28 +17,28 @@ import (
 	"github.com/makethisright/cradle/internal/archive"
 )
 
-// exportCmds are export, import and clone, which is the two in one.
+// exportCmds are export, import, and duplicate.
 func exportCmds() []*cobra.Command {
 	var out string
 	var creds bool
 	export := &cobra.Command{
-		Use:     "export <box>",
-		GroupID: "box",
-		Short:   "Write a box, with its disks, to a file",
-		Long: `Writes box <box> to a file that cradle import makes a box of again, on
-this host or another: its file, its disks as they are now (a running box's
-as if its power was cut), and its exposed ports. Its own credentials go in
-only with --credentials, unencrypted. Its grants and its address don't.`,
+		Use:   "export <box>",
+		Short: "Export a box and its disks to a file",
+		Long: `Exports box <box> to a file that cradle box import restores, on this host
+or another: its configuration, its disks as they are now (a running box's
+as if power were cut), and its exposed ports. Its own credentials are
+included only with --credentials, unencrypted. Grants and addresses are
+omitted.`,
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeBox,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := boxName(args[0])
 			if out == "" && term.IsTerminal(int(os.Stdout.Fd())) {
-				return errors.New("give a file with -o, or pipe the export somewhere")
+				return usageErr(errors.New("pass a file with -o or pipe stdout"))
 			}
 			if !cmd.Flags().Changed("credentials") && interactive() {
 				var err error
-				if creds, err = askYes("Put " + name + "'s own credentials in the export, unencrypted?"); err != nil {
+				if creds, err = askYes("Include " + name + "'s own credentials in the export, unencrypted?"); err != nil {
 					return err
 				}
 			}
@@ -62,22 +62,23 @@ only with --credentials, unencrypted. Its grants and its address don't.`,
 			return err
 		},
 	}
-	export.Flags().StringVarP(&out, "output", "o", "", "file to write, which must not exist (default: stdout)")
-	export.Flags().BoolVar(&creds, "credentials", false, "put the box's own credentials in the export")
+	export.Flags().StringVarP(&out, "output", "o", "", "Output file, which must not exist (default: stdout)")
+	export.Flags().BoolVar(&creds, "credentials", false, "Include the box's own credentials in the export")
 
 	var name string
 	var id identity
 	imp := &cobra.Command{
-		Use:     "import [<file>]",
-		GroupID: "box",
-		Short:   "Make a box from a file cradle export wrote",
-		Long: `Makes a box from an export, read from <file> or stdin, named <name>
-or as it was exported. --machine-id and --host-keys say whether it keeps
-its machine ID and its SSH host keys (keep, the default), as a box that
-moved does, or gets new ones, as a copy should. Its hostname follows a new
-name. Run from a terminal, it asks for whatever the flags don't say.`,
+		Use:   "import [<file>]",
+		Short: "Import a box from a file created by cradle box export",
+		Long: `Creates a box from an export read from <file> or stdin, named <name>
+or as exported. --machine-id and --host-keys control whether the box keeps
+its machine ID and SSH host keys (keep, the default) or generates new ones.
+Its hostname follows a new name. On a terminal, prompts for unspecified flags.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := id.validate(); err != nil {
+				return err
+			}
 			in, from, err := openExport(args)
 			if err != nil {
 				return err
@@ -96,46 +97,48 @@ name. Run from a terminal, it asks for whatever the flags don't say.`,
 			return importBox(in, name, id)
 		},
 	}
-	imp.Flags().StringVar(&name, "name", "", "name of the new box (default: the exported box's)")
+	imp.Flags().StringVar(&name, "name", "", "Name for the imported box (default: exported box's name)")
 	id.flags(imp, "keep")
 
-	var cloneID identity
-	var cloneCreds bool
-	clone := &cobra.Command{
-		Use:     "clone <box> <name>",
-		GroupID: "box",
-		Short:   "Copy a box, with its disks, to a new box",
-		Long: `Copies box <box> to a new box <name>, as cradle export and cradle import
-would. The copy gets its own machine ID and SSH host keys unless
---machine-id or --host-keys say keep, and its own credentials only with
---credentials. Run from a terminal, it asks for whatever the flags don't say.`,
+	var dupID identity
+	var dupCreds bool
+	duplicate := &cobra.Command{
+		Use:   "duplicate <box> <name>",
+		Short: "Duplicate a box and its disks into a new box",
+		Long: `Duplicates box <box> to a new box <name>, as cradle box export and
+cradle box import would. The copy receives a new machine ID and SSH host keys
+unless --machine-id or --host-keys is set to keep, and its own credentials
+only with --credentials. On a terminal, prompts for unspecified flags.`,
 		Args:              cobra.ExactArgs(2),
 		ValidArgsFunction: completeBox,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := dupID.validate(); err != nil {
+				return err
+			}
 			from := boxName(args[0])
 			if interactive() {
-				if err := cloneID.ask(cmd); err != nil {
+				if err := dupID.ask(cmd); err != nil {
 					return err
 				}
 				if !cmd.Flags().Changed("credentials") {
 					var err error
-					if cloneCreds, err = askYes("Copy " + from + "'s own credentials too?"); err != nil {
+					if dupCreds, err = askYes("Copy " + from + "'s own credentials too?"); err != nil {
 						return err
 					}
 				}
 			}
-			body, err := exportStream(from, cloneCreds)
+			body, err := exportStream(from, dupCreds)
 			if err != nil {
 				return err
 			}
 			defer body.Close()
-			return importBox(body, args[1], cloneID)
+			return importBox(body, args[1], dupID)
 		},
 	}
-	clone.Flags().BoolVar(&cloneCreds, "credentials", false, "copy the box's own credentials too")
-	cloneID.flags(clone, "new")
+	duplicate.Flags().BoolVar(&dupCreds, "credentials", false, "Copy the box's own credentials")
+	dupID.flags(duplicate, "new")
 
-	return []*cobra.Command{export, imp, clone}
+	return []*cobra.Command{export, imp, duplicate}
 }
 
 // identity is whether an imported box keeps the machine ID and the SSH
@@ -143,8 +146,15 @@ would. The copy gets its own machine ID and SSH host keys unless
 type identity struct{ machineID, hostKeys string }
 
 func (id *identity) flags(cmd *cobra.Command, def string) {
-	cmd.Flags().StringVar(&id.machineID, "machine-id", def, "keep the box's machine ID, or give it a new one (keep|new)")
-	cmd.Flags().StringVar(&id.hostKeys, "host-keys", def, "keep the box's SSH host keys, or have it make new ones (keep|new)")
+	cmd.Flags().StringVar(&id.machineID, "machine-id", def, "Keep or generate a new machine ID: keep or new")
+	cmd.Flags().StringVar(&id.hostKeys, "host-keys", def, "Keep or generate new SSH host keys: keep or new")
+}
+
+func (id *identity) validate() error {
+	if !keepOrNew(id.machineID) || !keepOrNew(id.hostKeys) {
+		return usageErr(errors.New("--machine-id and --host-keys accept keep or new"))
+	}
+	return nil
 }
 
 // ask asks for what the flags of cmd didn't say.
@@ -165,8 +175,8 @@ func keepOrNew(s string) bool { return s == "keep" || s == "new" }
 
 // importBox sends the export in to the daemon, to make box name of.
 func importBox(in io.Reader, name string, id identity) error {
-	if !keepOrNew(id.machineID) || !keepOrNew(id.hostKeys) {
-		return errors.New("--machine-id and --host-keys take keep or new")
+	if err := id.validate(); err != nil {
+		return err
 	}
 	q := url.Values{"machine_id": {id.machineID}, "host_keys": {id.hostKeys}}
 	if name != "" {
@@ -181,7 +191,8 @@ func importBox(in io.Reader, name string, id identity) error {
 	if err := json.NewDecoder(body).Decode(&got); err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "imported %s; cradle start %s starts it\n", got.Name, shortName(got.Name))
+	fmt.Println(shortName(got.Name))
+	fmt.Fprintf(os.Stderr, "Start it with: cradle box start %s\n", shortName(got.Name))
 	return nil
 }
 
@@ -190,7 +201,7 @@ func importBox(in io.Reader, name string, id identity) error {
 func openExport(args []string) (in io.ReadCloser, from string, err error) {
 	if len(args) == 0 || args[0] == "-" {
 		if term.IsTerminal(int(os.Stdin.Fd())) {
-			return nil, "", errors.New("give a file, or pipe an export in")
+			return nil, "", usageErr(errors.New("pass a file or pipe an export on stdin"))
 		}
 		return os.Stdin, "", nil
 	}

@@ -8,7 +8,7 @@ The panel is served at `https://<root domain>/__cradle/panel` on the daemon's [`
 cradle token create --tenant default --allow admin --note laptop
 ```
 
-Open the printed login link once in each browser that uses the panel. The token approves no [access requests](networking-and-services.md#access-requests), but whoever has it gets a shell in every box of the tenant and can make their ports public. Don't store it in a box.
+Open the printed sign-in link once in each browser that uses the panel. The token approves no [access requests](networking-and-services.md#access-requests), but whoever has it gets a shell in every box of the tenant and can make their ports public. Don't store it in a box.
 
 - Traffic flows from left to right. A dashed red line marks a missing route or an unserved port. A thick line is a `default` route, and an orange line is a public port.
 - Select a node or line to see its settings and highlight everything upstream and downstream of it.
@@ -56,19 +56,19 @@ Right-click a node, a line or the background of the graph for a menu with its ac
 
 ### Boxes
 
-**New box** (**New**, then **Box**) takes the [settings](configuration.md#configuration-keys) of `cradle new`. The network has to exist: make one with `cradle network new`.
+**New box** (**New**, then **Box**) takes the [settings](configuration.md#configuration-keys) of `cradle box create`. Each new tenant starts with a sealed `default` network; additional networks are created with `cradle network create`.
 
 - A running box gets changed settings when it restarts.
 - If the root disk is from another image than `Image=`, the next start replaces it, unless `Root=` or the image's label is `keep`. See [Reseeding](boxes-and-runtimes.md#reseeding).
 - The page never receives the values of `Env=` variables. A variable keeps its value unless you enter a new one.
-- Without an image, a new box gets the same default as with `cradle new`.
+- Without an image, a new box gets the same default as with `cradle box create`.
 - `Image=` has to be from a registry. Only `cradle` can use an image file on the host.
-- Only a stopped box can be removed. Its disks, credentials and the grants for the whole box stay, unless you choose to destroy them, as with `cradle rm --purge`.
+- Only a stopped box can be removed. Its disks, credentials and the grants for the whole box stay, unless you choose to delete them, as with `cradle box remove --purge`.
 - Whoever has the `admin` grant can run any image, with as many CPUs and as much memory and disk as they enter. The box can use the tenant's [credentials](boxes-and-runtimes.md#credentials). The host downloads the image with root's registry logins, so they can make the host send requests to any address.
 
 ### Ports
 
-The panel changes the same [ports](proxy-and-auth.md) as `cradle expose` and `cradle unexpose`.
+The panel changes the same [ports](proxy-and-auth.md) as `cradle box expose` and `cradle box unexpose`.
 
 - **Expose** next to a port that the image declares serves it at the daemon's first endpoint, for those with a grant.
 - **+** in the details of a box exposes any other port. **Public** opens it to anyone, without a login.
@@ -77,7 +77,7 @@ The panel changes the same [ports](proxy-and-auth.md) as `cradle expose` and `cr
 
 ### Shell
 
-**Shell** runs `bash -l` in a running box as the image's login user, like `cradle exec`. Closing it, switching the tenant or leaving the page ends it.
+**Shell** runs `bash -l` in a running box as the image's login user, like `cradle box run`. Closing it, switching the tenant or leaving the page ends it.
 
 - The daemon logs who opened a shell in which box, but not what they type.
 - An open shell stays open if its grant is removed or expires.
@@ -108,7 +108,7 @@ The panel manages the same [credentials](boxes-and-runtimes.md#credentials) as `
 - **Override** sets a credential for one box, which it then gets instead of the one for all boxes.
 - **Secrets** lists all credentials of the tenant, and which boxes use them. The page never shows their values.
 - A value can have several lines. The page adds a line break at the end of such a value if there is none.
-- The credentials of a box that can't be used, or that was removed without destroying its disks, are listed, but can't be changed in the panel (`cradle credential rm` can still remove those of a removed box).
+- The credentials of a box that can't be used, or that was removed without deleting its disks, are listed, but can't be changed in the panel (`cradle credential unset` can still unset those of a removed box).
 
 ## Problems
 

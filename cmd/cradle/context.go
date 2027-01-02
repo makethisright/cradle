@@ -48,7 +48,7 @@ func currentTenant() (tenant, from string, err error) {
 		tenant = strings.TrimSpace(string(b))
 	}
 	if !conf.ValidName(tenant) {
-		return "", "", fmt.Errorf("%s: %q can't name a tenant; set one with cradle context <tenant>", from, tenant)
+		return "", "", fmt.Errorf("%s: %q cannot name a tenant; set one with cradle context <tenant>", from, tenant)
 	}
 	return tenant, from, nil
 }
@@ -61,8 +61,8 @@ func checkContext(cmd *cobra.Command) error {
 	for top.HasParent() && top.Parent().HasParent() {
 		top = top.Parent()
 	}
-	if top.GroupID == "host" || top.Name() == cobra.ShellCompRequestCmd || top.Name() == cobra.ShellCompNoDescRequestCmd || cmd.Name() == "context" {
-		return nil // context mends it
+	if top.GroupID == "host" || top.Name() == cobra.ShellCompRequestCmd || top.Name() == cobra.ShellCompNoDescRequestCmd || cmd.Name() == "context" || cmd.HasSubCommands() {
+		return nil // context mends it; bare group commands only print help
 	}
 	_, _, err := currentTenant()
 	return err
@@ -106,8 +106,8 @@ type tenants struct {
 }
 
 func (t *tenants) flags(cmd *cobra.Command) {
-	cmd.Flags().StringVar(&t.tenant, "tenant", "", "list this tenant's instead of the context's")
-	cmd.Flags().BoolVarP(&t.all, "all-tenants", "A", false, "list every tenant's")
+	cmd.Flags().StringVar(&t.tenant, "tenant", "", "Filter to this tenant instead of the active context")
+	cmd.Flags().BoolVarP(&t.all, "all-tenants", "A", false, "List across all tenants")
 	cmd.MarkFlagsMutuallyExclusive("tenant", "all-tenants")
 	cmd.RegisterFlagCompletionFunc("tenant", completeTenant)
 	t.cmd = cmd
@@ -120,7 +120,7 @@ func (t *tenants) query() (string, error) {
 		return "", nil
 	case t.cmd.Flags().Changed("tenant"): // even if empty
 		if !conf.ValidName(t.tenant) {
-			return "", fmt.Errorf("%q can't name a tenant", t.tenant)
+			return "", usageErr(fmt.Errorf("%q is not a valid tenant name", t.tenant))
 		}
 		return url.Values{"tenant": {t.tenant}}.Encode(), nil
 	}
@@ -131,7 +131,7 @@ func (t *tenants) query() (string, error) {
 // orBox takes one box or none, and with a box no tenant to list.
 func (t *tenants) orBox(_ *cobra.Command, args []string) error {
 	if len(args) > 1 || len(args) == 1 && (t.cmd.Flags().Changed("tenant") || t.all) {
-		return errors.New("give --tenant, -A or a box, not more")
+		return errors.New("pass --tenant, -A, or a box, not more than one")
 	}
 	return nil
 }
@@ -163,7 +163,7 @@ web.default. A name with a tenant always means that tenant's box.`,
 				return nil
 			}
 			if !conf.ValidName(args[0]) {
-				return fmt.Errorf("%q can't name a tenant", args[0])
+				return usageErr(fmt.Errorf("%q is not a valid tenant name", args[0]))
 			}
 			f, err := contextFile()
 			if err != nil {

@@ -10,8 +10,8 @@
   - `--pages <endpoint>`: the endpoint with the [page for approving access requests](networking-and-services.md#access-requests) and the [admin panel](admin-panel.md). Without `--pages`, neither page is served.
   - `--group`: the API socket's group.
 - **CLI commands** talk to `$CRADLE_SOCKET` (default `/run/cradle/cradle.sock`).
-- `cradle start` and `cradle stop` call `systemctl start|stop cradle-box@<name>.<tenant>`. `cradle kill` ends the VM first, and then calls `systemctl stop`.
-- `cradle exec` and `cradle console` upgrade the HTTP connection to a raw terminal stream.
+- `cradle box start` and `cradle box stop` call `systemctl start|stop cradle-box@<name>.<tenant>`. `cradle box kill` ends the VM first, and then calls `systemctl stop`.
+- `cradle box run` upgrades the HTTP connection to a framed terminal stream (`cradle-exec-v2`); `cradle box console` upgrades to a raw stream.
 - Unit logs appear in `journalctl -u cradle-box@<name>.<tenant>`; daemon API logs appear in `journalctl -u cradle`.
 - `cradle completion bash|zsh|fish|powershell` queries the daemon socket for live completions.
 
@@ -33,23 +33,23 @@ cradle-proxy serve --site boxes.example.com=unix:/run/cradle/links/local.sock
 - The domain and HTTPS port must be the same as in the daemon's `--endpoint`, which the links that `cradle` prints come from.
 - It asks the source of each site every **5 seconds** for the exposed ports, the grants, and the SHA-256 hashes of active tokens. It stops using a source that hasn't answered for **15 seconds**.
 - For each new backend connection (pooled up to **16** idle connections per host, **90s** idle timeout), the daemon opens the target socket inside the box over vsock and passes the file descriptor over `SCM_RIGHTS`.
-- It keeps certificates, and the key of its session cookies (`session.key`), in the `--state` directory. Without that key, everybody has to log in again.
+- It keeps certificates, and the key of its session cookies (`session.key`), in the `--state` directory. Without that key, everybody has to sign in again.
 - Exposed ports are stored in `/var/lib/cradle/state.db` (root-readable only).
 
 ### Exposing Ports
 
 ```sh
-cradle expose web app=8000              # https://app.web.default.<domain> (no ports: image default labels)
-cradle expose --public web site=8788    # public port; app stays private
-cradle unexpose web site                # remove one port
-cradle unexpose web                     # remove all ports
+cradle box expose web app=8000              # https://app.web.default.<domain> (no ports: image default labels)
+cradle box expose --public web site=8788    # public port; app stays private
+cradle box unexpose web site                # remove one port
+cradle box unexpose web                     # remove all ports
 ```
 
 - Each exposed port is served at `<name>.<box>.<tenant>.<root domain>`, also in the tenant `default`. One `*.<root domain>` wildcard DNS record covers all of them. `<box>.<tenant>.<root domain>` returns **404**.
-- Images may declare default ports with `cyac.nullvoid.space/expose.<name>=<port>` labels, read at seed time and exposed when `cradle expose <box>` is run with no ports given. Passing `<pname>=<port>` arguments exposes only those ports (plus any already exposed).
+- Images may declare default ports with `cyac.nullvoid.space/expose.<name>=<port>` labels, read at seed time and exposed when `cradle box expose <box>` is run with no ports given. Passing `<port-name>=<port>` arguments exposes only those ports (plus any already exposed).
 - `--public` opens the specified ports to anyone. The proxy still strips its own credentials there. Running `expose` again without `--public` makes a port private.
-- `/__cradle/` belongs to the proxy on every host, public ones included: nothing under it reaches a box. A private host answers its login handoff there and **404** for the rest.
-- The root domain serves a splash page at `/`, login at `/__cradle/login`, [access requests](networking-and-services.md#access-requests) at `/__cradle/requests` and the [admin panel](admin-panel.md) at `/__cradle/panel` if it is the endpoint of `--pages`, `/ca.crt` on port **80** in local-CA mode, and **404** elsewhere.
+- `/__cradle/` belongs to the proxy on every host, public ones included: nothing under it reaches a box. A private host answers its sign-in handoff there and **404** for the rest.
+- The root domain serves a splash page at `/`, sign-in at `/__cradle/login`, [access requests](networking-and-services.md#access-requests) at `/__cradle/requests`, the [admin panel](admin-panel.md) at `/__cradle/panel`, and service web UIs at `/__cradle/services/<service>.<tenant>/` if it is the endpoint of `--pages`, `/ca.crt` on port **80** in local-CA mode, and **404** elsewhere.
 
 ### Timeouts, Security Headers, and Error Pages
 
@@ -71,19 +71,19 @@ cradle token create web app --expires 12h              # for one port (also supp
 cradle token create --tenant default                   # for every box of a tenant
 cradle token create --allow approve                    # approves access requests, opens no hosts
 cradle token create --allow admin                      # opens the admin panel, and no hosts
-cradle token ls [web [app]]
+cradle token list [web [app]]
 cradle token expire <id> [<in>]
-cradle token rm <id>
+cradle token delete <id>
 
 cradle grant add token:3 db                            # token 3 also opens box db
-cradle grant ls [web [app]]
-cradle grant rm <id>
+cradle grant list [web [app]]
+cradle grant remove <id>
 ```
 
-- `cradle token create` makes a token with one grant for each `--endpoint`. Without `--endpoint`, it uses the daemon's first endpoint, or the `--pages` endpoint for `--allow approve` and `--allow admin`. `cradle grant add` gives it more. These end with the token at the latest.
+- `cradle token create` creates a token with one grant for each `--endpoint`. Without `--endpoint`, it uses the daemon's first endpoint, or the `--pages` endpoint for `--allow approve` and `--allow admin`. `cradle grant add` gives it more. These end with the token at the latest.
 - A grant with `--allow admin` is for a tenant's [admin panel](admin-panel.md). It opens no hosts and approves no requests by itself, but the panel has a shell in each box and can make ports public.
-- `cradle grant add <method>:<who>` takes any identity, for login methods that are added to the proxy.
-- A grant for a port needs the port to be exposed at that endpoint. `unexpose` deletes it, and so does an `expose` that moves the port to another endpoint. Exposing the port again doesn't bring the grant back. Grants for a box stay until `cradle rm --purge`, and a tenant with live (unexpired) grants can't be removed; expired grants are deleted when the tenant is removed.
+- `cradle grant add <method>:<who>` takes any identity, for sign-in methods that are added to the proxy.
+- A grant for a port needs the port to be exposed at that endpoint. `unexpose` deletes it, and so does an `expose` that moves the port to another endpoint. Exposing the port again doesn't bring the grant back. Grants for a box stay until `cradle box remove --purge`, and a tenant with live (unexpired) grants can't be deleted; expired grants are deleted when the tenant is deleted.
 - A token is deleted with its last grant.
 - Grants and tokens are stored in SQLite at `/var/lib/cradle/tokens.db` (root, mode **0600**). The proxy receives only the grants of its endpoint, and SHA-256 hashes of tokens.
 
@@ -93,14 +93,14 @@ The proxy looks for a token in `X-Cradle-Authorization` or `X-Exedev-Authorizati
 
 | The request has | A browser that opens a page | Any other client |
 | :--- | :--- | :--- |
-| No credential | is sent to the login page | **401** |
+| No credential | is sent to the sign-in page | **401** |
 | A wrong or expired token | **401** | **401** |
-| A session without a grant | is sent to the login page | **403** |
+| A session without a grant | is sent to the sign-in page | **403** |
 | A token without a grant | **403** | **403** |
 
-### Browser Login Flow
+### Browser Sign-in Flow
 
-1. A browser follows the login link of a token, or is sent to the login page at `https://<root>/__cradle/login`.
+1. A browser follows the sign-in link of a token, or is sent to the sign-in page at `https://<root>/__cradle/login`.
 2. The root domain remembers up to **8** identities in an encrypted session cookie. It redirects to the target host with a **1-minute** one-time ticket.
 3. The target host exchanges the ticket for a session cookie of its own, which works on no other host. It lasts **30 days**, or until the token expires.
 4. Removing a grant or a token takes effect within seconds, regardless of existing cookies. Connections that are already open stay open.

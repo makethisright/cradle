@@ -6,20 +6,20 @@
 
 | Kind | Commands | Description |
 | :--- | :--- | :--- |
-| `box` | `cradle new`, `set`, `show`, `rm`, `ls` | A VM with a persistent disk on one network. |
-| `network` | `cradle network new`, `set`, `show`, `rm`, `ls` | An IPv4 `/24` bridge in `10.44.0.0/16`, and the routes that say what its boxes reach. |
-| `service` | `cradle service new`, `set`, `show`, `rm`, `ls`, `restart` | Where a route leads: a prefab or systemd units in a network namespace, or the exit through the host. |
+| `box` | `cradle box create`, `set`, `show`, `remove`, `list` | A VM with a persistent disk on one network. |
+| `network` | `cradle network create`, `set`, `show`, `delete`, `list` | An IPv4 `/24` bridge in `10.44.0.0/16`, and the routes that say what its boxes reach. |
+| `service` | `cradle service create`, `set`, `show`, `delete`, `list`, `restart` | Where a route leads: a prefab or systemd units in a network namespace, or the exit through the host. |
 
 ### Example
 
 ```sh
-cradle network new dev
+cradle network create dev
 cradle attach dev direct
-cradle new web --network dev --cpu 2 --memory 4G --disk 25G --autostart
-cradle start web
+cradle box create web --network dev --cpu 2 --memory 4G --disk 25G --autostart
+cradle box start web
 ```
 
-`cradle show web` prints the settings, one `Key=Value` per line:
+`cradle box show web` prints the settings, one `Key=Value` per line:
 
 ```ini
 Network=dev
@@ -35,18 +35,18 @@ Image=ghcr.io/makethisright/cybuntu:latest
 - `set` changes the settings whose flags are given. An empty value removes a setting. A repeatable flag replaces the whole list.
 - A change that is invalid, or that makes another object invalid, is refused and saves nothing. For example, a network that has a box can't be removed.
 - `attach` and `detach` change the routes of a network or a service. Running boxes and open connections continue, except when an exit is added to or removed from the tenant's router, or a network loses its last route. See [Routes](networking-and-services.md#routes).
-- A running box gets its new settings when it restarts (except `Autostart=` and `MemoryMin=`, which apply without a restart). The command lists the boxes that need `cradle restart`.
+- A running box gets its new settings when it restarts (except `Autostart=` and `MemoryMin=`, which apply without a restart). The command lists the boxes that need `cradle box restart`.
 
 ## Tenants and Naming
 
-A tenant has its own boxes, networks and services. `default` always exists. `cradle tenant new|ls|rm` manages the others.
+A tenant has its own boxes, networks and services. `default` always exists. `cradle tenant create|list|delete` manages the others. Each new tenant (including `default` in a fresh database) starts with a sealed `default` network (run `cradle attach default direct` for internet access), which can be configured or removed like any other network.
 
 - Tenant names and object names must match `^[a-z][a-z0-9-]{0,30}$`.
 - Names must be unique per kind within a tenant.
 - `Network=` and `Route=` reference objects in the same tenant.
 - On the host, an object's full name is `<name>.<tenant>`, also in `default`. Systemd units (`cradle-box@web.default`), namespaces, nftables tables, disks, leases, and hostnames (`pi.web.default.<root domain>`) use it.
 - Inside a box, the hostname is `<name>`.
-- Address pools are shared across all tenants (**254** networks total).
+- Address pools are shared across all tenants (**254** networks total, including each tenant's starter network).
 
 ### CLI Tenant Context
 
@@ -56,15 +56,15 @@ A tenant has its own boxes, networks and services. `default` always exists. `cra
 2. `$XDG_CONFIG_HOME/cradle/tenant` (default `~/.config/cradle/tenant`), set via `cradle context <tenant>`.
 3. `default`.
 
-With context `acme`, `cradle exec web` targets `web.acme`, and `web.default` targets the default tenant's `web`. Run `cradle context` to print the active tenant. `cradle ls` and `routes` list the context's boxes; `--tenant <tenant>` lists another tenant's and `-A` (`--all-tenants`) every tenant's, with a `TENANT` column in `ls`. Invalid or unreadable context files cause CLI commands to fail instead of falling back to `default`. Host unit commands ignore context.
+With context `acme`, `cradle box run web` targets `web.acme`, and `web.default` targets the default tenant's `web`. Run `cradle context` to print the active tenant. `cradle box list` and `cradle route list` list the context's boxes; `--tenant <tenant>` lists another tenant's and `-A` (`--all-tenants`) every tenant's, with a `TENANT` column in `box list`. Invalid or unreadable context files cause CLI commands to fail instead of falling back to `default`. Host unit commands ignore context.
 
 ## Configuration Keys
 
-`cradle help new`, `cradle help network new` and `cradle help service new` list the flag for each key.
+`cradle help box create`, `cradle help network create` and `cradle help service create` list the flag for each key.
 
 | Kind | Keys |
 | :--- | :--- |
-| `box` | `Image=` (set to `ghcr.io/makethisright/cybuntu:latest` if `cradle new` gives none, unless a removed box of that name left its disk), `Root=` (`keep` or `replace`; defaults to image label `cyac.nullvoid.space/root`, else `replace`), `Exec=` (replaces image `ENTRYPOINT`+`CMD`), `Env=KEY=VALUE` (repeatable), `WorkingDirectory=`, `User=`, `CPU=` (**1**–**256**, default **1**), `Memory=` (default **1G**), `DiskSize=` (default **50G**), `Network=` (required), `Autostart=` (`yes`/`true`/`1` or `no`/`false`/`0`, default **false**), `MemoryMin=` (lower bound for VM memory ballooning; default `min(Memory, max(256M, Memory/4))`, set equal to `Memory=` to disable active inflation), `Volume=/path` (repeatable; stored on the data disk with image `VOLUME` entries), `DataSize=` (default: box `DiskSize=`) |
+| `box` | `Image=` (set to `ghcr.io/makethisright/cybuntu:latest` if `cradle box create` gives none, unless a removed box of that name left its disk), `Root=` (`keep` or `replace`; defaults to image label `cyac.nullvoid.space/root`, else `replace`), `Exec=` (replaces image `ENTRYPOINT`+`CMD`), `Env=KEY=VALUE` (repeatable), `WorkingDirectory=`, `User=`, `CPU=` (**1**–**256**, default **1**), `Memory=` (default **1G**), `DiskSize=` (default **50G**), `Network=` (required), `Autostart=` (`yes`/`true`/`1` or `no`/`false`/`0`, default **false**), `MemoryMin=` (lower bound for VM memory ballooning; default `min(Memory, max(256M, Memory/4))`, set equal to `Memory=` to disable active inflation), `Volume=/path` (repeatable; stored on the data disk with image `VOLUME` entries), `DataSize=` (default: box `DiskSize=`) |
 | `network` | `Route=<name>\|default service:<service>` (repeatable), `Egress=` (`audit` or `enforce`, default **audit**, needs a `Route=`, cleared when detaching the last route; see [Egress Audit](networking-and-services.md#egress-audit)) |
 | `service` | `Type=` (a prefab: [`inject`](networking-and-services.md#inject) with `Upstream=`, `ValueFile=`, `Header=` and `Scheme=`, or [`wireguard`](networking-and-services.md#wireguard) with `ConfigFile=` and `DNS=`), `Unit=<unit>.service` (repeatable, required without `Type=` unless `direct`), `Exit=<interface>` (forwards packets instead of accepting connections), `DNS=` (an exit's IPv4 resolver; defaults to **1.1.1.1** and **1.0.0.1**), `Route=` (as in `network`), `Kind=direct`, `Uplink=<host interface>` (`direct` only) |
 
@@ -95,7 +95,7 @@ In this table, `<box>`, `<network>` and `<service>` are full names, such as `web
 - Restarting a network or router leaves boxes and services running. When it starts again, it reattaches their ports and links.
 - Removing an object stops its units.
 - Networks and routers stay active (`Type=oneshot`, `RemainAfterExit=yes`) until stopped explicitly or via `cradle.target`.
-- A saved object can become invalid if a newer `cradle` checks more. It still has a unit of its kind, such as `cradle-service@<name>`, that fails with the error. `cradle.target` starts these units, so `systemctl --failed` lists them. `cradle ls`, `cradle network ls` and `cradle service ls` also print the error.
+- A saved object can become invalid if a newer `cradle` checks more. It still has a unit of its kind, such as `cradle-service@<name>`, that fails with the error. `cradle.target` starts these units, so `systemctl --failed` lists them. `cradle box list`, `cradle network list` and `cradle service list` also print the error.
 
 `cradle-box@`, `cradle-network@`, `cradle-router@`, `cradle-netns@` and `cradle-attach@` invoke `cradle run start|stop|reload <kind> <name>` (`reload` is for `cradle-router@`). On start, `cradle` asks the daemon for the configuration, and renders up and down commands (`ip`, `nft`, and `sysctl`). It writes the down commands to `/run/cradle-run` before running any command. Stopping runs the recorded down commands even if the configuration changed or the daemon doesn't run. Boxes run in the foreground (`Type=simple`) with cleanup in `ExecStopPost=`. With `KillMode=mixed`, only `cradle` gets the `SIGTERM` of a stop, and shuts the VM down. Stopping a box while the daemon is preparing its disks cancels an in-progress download, unpack, or volume copy, and the next start retries it. Restarting the daemon cancels those too, and the waiting start reconnects to the new daemon. Filesystem checks and resizes are never cancelled, because interrupting them can damage the filesystem.
 
@@ -123,7 +123,7 @@ For a box outside the [context](#cli-tenant-context), pass `<name>.<tenant>` as 
 
 To resize a box:
 
-1. Run `cradle set <name>` with `--disk`, `--data-disk`, `--memory` or `--cpu`.
-2. Run `cradle restart <name>`.
+1. Run `cradle box set <name>` with `--disk`, `--data-disk`, `--memory` or `--cpu`.
+2. Run `cradle box restart <name>`.
 
-To remove a box, run `cradle rm <name>`. This stops the box, stops serving its ports, and removes its settings. Its disks, credentials and the grants for all of it stay, and a new box of the same name gets them (leftover credentials can still be removed with `cradle credential rm`). `cradle rm --purge <name>` destroys them.
+To remove a box, run `cradle box remove <name>`. This stops the box, stops serving its ports, and removes its settings. Its disks, credentials and the grants for all of it stay, and a new box of the same name gets them (leftover credentials can still be unset with `cradle credential unset`). `cradle box remove --purge <name>` deletes them.

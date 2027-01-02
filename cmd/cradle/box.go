@@ -27,7 +27,6 @@ func boxPath(arg, suffix string) string {
 func boxAction(use, short string, fn func(arg string) error) *cobra.Command {
 	return &cobra.Command{
 		Use:               use + " <box>",
-		GroupID:           "box",
 		Short:             short,
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeBox,
@@ -35,51 +34,82 @@ func boxAction(use, short string, fn func(arg string) error) *cobra.Command {
 	}
 }
 
-// boxCmds are the commands on boxes, and on their exposed ports.
-func boxCmds() []*cobra.Command {
-	var lsIn tenants
-	ls := &cobra.Command{
-		Use:     "ls [--tenant <tenant> | -A]",
-		GroupID: "box",
-		Short:   "List boxes (default: the context's): network, state, image, number of routes and their last metrics",
-		Args:    cobra.NoArgs,
+// boxCmd is `cradle box`.
+func boxCmd() *cobra.Command {
+	cmd := groupCmd("box", "box", "Manage boxes")
+
+	var listIn tenants
+	list := &cobra.Command{
+		Use:   "list [--tenant <tenant> | -A]",
+		Short: "List boxes with their network, state, image, route count, and last metrics",
+		Args:  cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
-			q, err := lsIn.query()
+			q, err := listIn.query()
 			if err != nil {
 				return err
 			}
-			return listBoxes(q, lsIn.all)
+			return listBoxes(q, listIn.all)
 		},
 	}
-	lsIn.flags(ls)
+	listIn.flags(list)
 
-	start := boxAction("start", "Start a box (systemctl start cradle-box@<box>)", func(a string) error {
+	startOnCreate := false
+	create := createCmd(conf.KindBox, "box", onlyNetwork, func(name string) error {
+		if !startOnCreate {
+			return nil
+		}
+		return apiClient().Do("POST", boxPath(name, "/start"), nil, nil)
+	})
+	create.Long = `Creates a box. Without --network, it goes into its tenant's only network.
+Its disk is made from the image on its first start. If a removed box of
+the same name left its disk, the new box gets that, and --image has no default.`
+	create.Flags().BoolVar(&startOnCreate, "start", false, "Start the box after creation")
+
+	set := setCmd(conf.KindBox, "box")
+	set.Long += "\n\nRestart a running box to apply changes."
+
+	purge := false
+	remove := &cobra.Command{
+		Use:               "remove <box>",
+		Short:             "Stop and remove a box",
+		Long:              "Stops a box, stops serving its ports, and removes its settings. Its disks, credentials, and grants remain unless --purge is passed.",
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: completeObject(conf.KindBox),
+		RunE: func(_ *cobra.Command, args []string) error {
+			query := ""
+			if purge {
+				query = "?purge=yes"
+			}
+			return change("DELETE", objectPath(conf.KindBox, args[0], query), nil)
+		},
+	}
+	remove.Flags().BoolVar(&purge, "purge", false, "Delete the box's disks, credentials, and grants")
+
+	start := boxAction("start", "Start a box", func(a string) error {
 		return apiClient().Do("POST", boxPath(a, "/start"), nil, nil)
 	})
 	stop := boxAction("stop", "Stop a box", func(a string) error {
 		return apiClient().Do("POST", boxPath(a, "/stop"), nil, nil)
 	})
-	kill := boxAction("kill", "End a box at once, without shutting it down", func(a string) error {
+	kill := boxAction("kill", "Cut power to a box immediately", func(a string) error {
 		return apiClient().Do("POST", boxPath(a, "/kill"), nil, nil)
 	})
-	kill.Long = `Ends the box's VM at once, as if its power were cut. What the box hasn't
-written to its disks yet is lost. Use it when a box doesn't shut down: it
-also ends a cradle stop that is still waiting. It fails while the VM doesn't
-run, as when the box's disks are still being prepared.`
-	restart := boxAction("restart", "Stop and start a box, which gives it its new settings", func(a string) error {
+	kill.Long = `Cuts power to the box's VM immediately. Unsaved data is lost.
+Use this when a box does not shut down; it also ends a pending stop.
+Fails if the VM is not running, such as while disks are being prepared.`
+	restart := boxAction("restart", "Restart a box to apply new settings", func(a string) error {
 		return apiClient().Do("POST", boxPath(a, "/restart"), nil, nil)
 	})
-	console := boxAction("console", "Attach to a box's console; Ctrl-] or Enter ~ . detaches", func(a string) error {
+	console := boxAction("console", "Attach to a box's serial console (Ctrl-] or Enter ~ . detaches)", func(a string) error {
 		return apiClient().Console(boxName(a))
 	})
 
-	var execRoot bool
-	execCmd := &cobra.Command{
-		Use:               "exec <box> [<cmd>...]",
+	var runRoot bool
+	runCmd := &cobra.Command{
+		Use:               "run <box> [<cmd>...]",
 		Aliases:           []string{"shell"},
-		GroupID:           "box",
-		Short:             "Run a command in a box, with this terminal attached",
-		Long:              "Runs <cmd> in the box (default: bash -l), as the image's login user or, with --root, as root.",
+		Short:             "Run a command in a box with this terminal attached",
+		Long:              "Runs <cmd> in the box (default: bash -l) as the image's login user, or as root with --root.",
 		Args:              cobra.MinimumNArgs(1),
 		ValidArgsFunction: completeBox,
 		RunE: func(_ *cobra.Command, args []string) error {
@@ -87,39 +117,45 @@ run, as when the box's disks are still being prepared.`
 			if len(command) == 0 {
 				command = []string{"/bin/bash", "-l"}
 			}
-			return apiClient().Exec(boxName(args[0]), command, execRoot)
+			code, err := apiClient().Exec(boxName(args[0]), command, runRoot)
+			if err != nil {
+				return err
+			}
+			if code != 0 {
+				return exitCodeError(code)
+			}
+			return nil
 		},
 	}
+	runCmd.SetUsageTemplate(strings.ReplaceAll(runCmd.UsageTemplate(), "{{if gt (len .Aliases) 0}}\n\nAliases:\n  {{.NameAndAliases}}{{end}}", ""))
 	// Flags go before the box; the command's own flags pass through as is.
-	execCmd.Flags().SetInterspersed(false)
-	execCmd.Flags().BoolVar(&execRoot, "root", false, "run as root instead of the image's login user")
+	runCmd.Flags().SetInterspersed(false)
+	runCmd.Flags().BoolVar(&runRoot, "root", false, "Run as root instead of the image's login user")
 
 	var req api.Reseed
-	reseed := boxAction("reseed", "Seed a box's disk again from its Image=", func(a string) error {
+	reseed := boxAction("reseed", "Reseed a box's disk from its Image=", func(a string) error {
 		return apiClient().Do("POST", boxPath(a, "/reseed"), req, nil)
 	})
-	reseed.Long = `Seeds the box's disk again from its Image= if that now resolves to another
-image (a tag that moved), or always with --force; restarts it if it runs.
-Refuses while the last reseed's old disk holds data not yet copied to the
-box's volumes, unless given --force --destructive, which discards it.`
-	reseed.Flags().BoolVar(&req.Force, "force", false, "reseed even if the image is the same")
-	reseed.Flags().BoolVar(&req.Destructive, "destructive", false, "with --force: discard data not yet copied to the volumes")
+	reseed.Long = `Seeds the box's disk again from its Image= if that resolves to another
+image (such as a moved tag), or always with --force; restarts the box if
+running. Refuses while the previous reseed's old disk holds data not yet
+copied to the box's volumes, unless --force --destructive is passed.`
+	reseed.Flags().BoolVarP(&req.Force, "force", "f", false, "Reseed even if the image is unchanged")
+	reseed.Flags().BoolVar(&req.Destructive, "destructive", false, "With --force: discard data not yet copied to volumes")
 
 	var public bool
 	var exposeAt []string
 	expose := &cobra.Command{
-		Use:     "expose <box> [<pname>=<port>...]",
-		GroupID: "access",
-		Short:   "Serve a box's ports at https://<pname>.<box>.<root domain>",
-		Long: `Serves each <pname>=<port> at https://<pname>.<box>.<root domain>, or with no
-ports given, the image's cyac.nullvoid.space/expose.<pname>=<port> labels;
-ports exposed before stay. A host is open to whoever has a grant for it (cradle
-token, cradle grant). With --public, the ports given are open to anyone, and
-without it they need a grant again.
+		Use:   "expose <box> [<port-name>=<port>...]",
+		Short: "Expose a box's ports at https://<port-name>.<box>.<root-domain>",
+		Long: `Serves each <port-name>=<port> at https://<port-name>.<box>.<root-domain>,
+or with no ports given, the image's cyac.nullvoid.space/expose.<port-name>=<port>
+labels; previously exposed ports remain. A host is open to identities with a
+grant for it (cradle token, cradle grant). With --public, the given ports are
+open to anyone; without it, they require a grant again.
 
---endpoint <name> serves the ports given there instead of at the daemon's
-first endpoint. A port that is no longer at another endpoint loses its
-grants there.`,
+--endpoint <name> serves the given ports there instead of at the daemon's
+first endpoint. A port removed from another endpoint loses its grants there.`,
 		Args:              cobra.MinimumNArgs(1),
 		ValidArgsFunction: completeBox,
 		RunE: func(_ *cobra.Command, args []string) error {
@@ -128,10 +164,10 @@ grants there.`,
 				name, p, ok := strings.Cut(a, "=")
 				port, err := strconv.Atoi(p)
 				if !ok || err != nil {
-					return fmt.Errorf("bad port %q, want <pname>=<port>", a)
+					return usageErr(fmt.Errorf("invalid port %q, want <port-name>=<port>", a))
 				}
 				if _, dup := ports[name]; dup {
-					return fmt.Errorf("port %q named twice", name)
+					return usageErr(fmt.Errorf("port %q specified twice", name))
 				}
 				ports[name] = port
 			}
@@ -143,14 +179,13 @@ grants there.`,
 			return nil
 		},
 	}
-	expose.Flags().BoolVar(&public, "public", false, "the ports given need no grant: anyone may use them")
-	expose.Flags().StringSliceVar(&exposeAt, "endpoint", nil, "serve the ports given at this endpoint (repeatable; default: the daemon's first)")
+	expose.Flags().BoolVar(&public, "public", false, "Allow anyone to open the given ports without a grant")
+	expose.Flags().StringSliceVar(&exposeAt, "endpoint", nil, "Serve the given ports at this endpoint (repeatable; default: the daemon's first)")
 
 	var unexposeAt []string
 	unexpose := &cobra.Command{
-		Use:               "unexpose <box> [<pname>...]",
-		GroupID:           "access",
-		Short:             "Stop serving a box's ports (default: all)",
+		Use:               "unexpose <box> [<port-name>...]",
+		Short:             "Stop exposing a box's ports (default: all)",
 		Args:              cobra.MinimumNArgs(1),
 		ValidArgsFunction: completeBoxPorts,
 		RunE: func(_ *cobra.Command, args []string) error {
@@ -158,34 +193,45 @@ grants there.`,
 			return apiClient().Do("DELETE", boxPath(args[0], "/route?")+q.Encode(), nil, nil)
 		},
 	}
-	unexpose.Flags().StringSliceVar(&unexposeAt, "endpoint", nil, "stop serving only at this endpoint (repeatable; default: all)")
+	unexpose.Flags().StringSliceVar(&unexposeAt, "endpoint", nil, "Stop serving only at this endpoint (repeatable; default: all)")
 
-	var routesIn tenants
-	routes := &cobra.Command{
-		Use:               "routes [--tenant <tenant> | -A | <box>]",
-		GroupID:           "access",
-		Short:             "List the hosts a box's ports are served at (default: the context's boxes')",
-		Args:              routesIn.orBox,
+	cmd.AddCommand(list, create, set, showCmd(conf.KindBox, "box"), remove,
+		start, stop, kill, restart, runCmd, console, reseed, expose, unexpose)
+	cmd.AddCommand(exportCmds()...)
+	return cmd
+}
+
+func routeCmd() *cobra.Command {
+	cmd := groupCmd("route", "access", "List exposed host routes")
+	var listIn tenants
+	list := &cobra.Command{
+		Use:               "list [--tenant <tenant> | -A | <box>]",
+		Short:             "List exposed host routes for boxes",
+		Args:              listIn.orBox,
 		ValidArgsFunction: completeBox,
 		RunE: func(_ *cobra.Command, args []string) error {
 			if len(args) > 0 {
 				return listRoutes("", boxName(args[0]))
 			}
-			q, err := routesIn.query()
+			q, err := listIn.query()
 			if err != nil {
 				return err
 			}
 			return listRoutes(q, "")
 		},
 	}
-	routesIn.flags(routes)
+	listIn.flags(list)
+	cmd.AddCommand(list)
+	return cmd
+}
 
-	prune := &cobra.Command{
-		Use:     "prune [<unused for>]",
+func pruneCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:     "prune [<unused-for>]",
 		GroupID: "box",
-		Short:   "Destroy the unpacked images no disk needs (default: unused for 30d)",
-		Long: `Destroys each unpacked image that no box was seeded from in
-<unused for> (<n>d or <n>h, default 30d) and that no disk is cloned from.
+		Short:   "Delete unpacked images that no disk needs (default: unused for 30d)",
+		Long: `Deletes each unpacked image that no box was seeded from in
+<unused-for> (<n>d or <n>h, default: 30d) and that no disk is cloned from.
 A box keeps the image of its last reseed's previous disk until its next
 reseed. A box whose Image= was pruned unpacks it again.`,
 		Args: cobra.MaximumNArgs(1),
@@ -196,7 +242,7 @@ reseed. A box whose Image= was pruned unpacks it again.`,
 			}
 			unused, err := days(s)
 			if err != nil {
-				return err
+				return usageErr(err)
 			}
 			var out api.Pruned
 			if err := apiClient().Do("POST", "/v1/images/prune", api.Prune{Before: time.Now().Add(-unused)}, &out); err != nil {
@@ -208,8 +254,6 @@ reseed. A box whose Image= was pruned unpacks it again.`,
 			return nil
 		},
 	}
-
-	return []*cobra.Command{ls, start, stop, kill, restart, execCmd, console, reseed, prune, expose, unexpose, routes}
 }
 
 func percent(n, size uint64) string {
@@ -228,7 +272,7 @@ func listRoutes(q, box string) error {
 		return fmt.Errorf("no box %q", box)
 	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "BOX\tPNAME\tHOST\tPORT\tACCESS\tENDPOINT")
+	fmt.Fprintln(w, "BOX\tPORT NAME\tHOST\tPORT\tACCESS\tENDPOINT")
 	for _, b := range boxes {
 		if (box != "" && b.Name != box) || b.Route == nil {
 			continue
@@ -285,14 +329,14 @@ func listBoxes(q string, withTenant bool) error {
 	}
 	for _, b := range boxes {
 		if b.State.Error != "" {
-			fmt.Printf("\n%s: %s\n", shortName(b.Name), printable(b.State.Error))
+			fmt.Fprintf(os.Stderr, "\n%s: %s\n", shortName(b.Name), printable(b.State.Error))
 		}
 		if b.Unresponsive {
 			last := "not since it started"
 			if b.Metrics != nil {
 				last = "last " + time.Since(b.Metrics.At).Round(time.Second).String() + " ago"
 			}
-			fmt.Printf("\n%s: its agent doesn't answer (%s): hung, or too busy\n", shortName(b.Name), last)
+			fmt.Fprintf(os.Stderr, "\n%s: agent unresponsive (%s): hung or too busy\n", shortName(b.Name), last)
 		}
 	}
 	printUnusable(objs)

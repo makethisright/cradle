@@ -194,8 +194,8 @@ func TestLoginForScripts(t *testing.T) {
 		t.Errorf("%d %q", w.Code, w.Body)
 	}
 	w = get(s, "GET", root+link.LoginPath, "none", "document", "")
-	if !strings.Contains(w.Header().Get("Content-Security-Policy"), "frame-ancestors 'none'") || !strings.Contains(w.Body.String(), "url(data:font/woff2;base64,") {
-		t.Errorf("login page CSP %q, or no font", w.Header().Get("Content-Security-Policy"))
+	if !strings.Contains(w.Header().Get("Content-Security-Policy"), "frame-ancestors 'none'") || !strings.Contains(w.Body.String(), "<html") {
+		t.Errorf("login page CSP %q, body %q", w.Header().Get("Content-Security-Policy"), w.Body)
 	}
 }
 

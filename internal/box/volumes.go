@@ -84,7 +84,7 @@ func (s Store) FillVolumes(ctx context.Context, b *Record, want []string, sizeBy
 		ms = append(ms, mount{device(s.volume(b.Name, b.FillFrom)), "ro"})
 	}
 	ms = append(ms, mount{s.DiskPath(b.Name), "ro"})
-	err = s.mounted(b.Name, func(dirs []string) error {
+	err = s.mounted(ctx, b.Name, func(dirs []string) error {
 		for _, v := range fresh {
 			if err := fillVolume(ctx, sources(b.Kept, dirs[0], dirs[1:], v), dirs[0], v); err != nil {
 				return err

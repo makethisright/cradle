@@ -45,44 +45,132 @@ import (
 	"github.com/makethisright/cradle/internal/version"
 )
 
+type exitCodeError int
+
+func (e exitCodeError) Error() string { return fmt.Sprintf("exit status %d", int(e)) }
+
+// usageError marks an invalid argument or usage error (exit code 2).
+type usageError struct{ err error }
+
+func (e usageError) Error() string { return e.err.Error() }
+func (e usageError) Unwrap() error { return e.err }
+
+func usageErr(err error) error { return usageError{err: err} }
+
 func main() {
 	log.SetFlags(0)
-	if err := rootCmd().Execute(); err != nil {
-		log.Fatal("cradle: ", err)
+	os.Exit(runCLI(os.Args[1:]))
+}
+
+func runCLI(args []string) int {
+	root := rootCmd()
+	root.SetArgs(fallbackBox(root, args))
+	cmd, err := root.ExecuteC()
+	if err == nil {
+		return 0
+	}
+	if code, ok := errors.AsType[exitCodeError](err); ok {
+		return int(code)
+	}
+	fmt.Fprintln(os.Stderr, "cradle:", err)
+	var ue usageError
+	if cmd == nil || !cmd.SilenceUsage || errors.As(err, &ue) {
+		return 2
+	}
+	return 1
+}
+
+// fallbackBox rewrites an unknown top-level command to `box <cmd> ...` when
+// <cmd> matches a subcommand or alias of `cradle box`, including after `help`
+// and shell completion commands once the command word is complete.
+func fallbackBox(root *cobra.Command, args []string) []string {
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+		return args
+	}
+	switch args[0] {
+	case "help":
+		if len(args) > 1 {
+			return append([]string{"help"}, fallbackBox(root, args[1:])...)
+		}
+		return args
+	case cobra.ShellCompRequestCmd, cobra.ShellCompNoDescRequestCmd:
+		if len(args) >= 3 {
+			return append([]string{args[0]}, fallbackBox(root, args[1:])...)
+		}
+		return args
+	case "completion":
+		return args
+	}
+	if strings.HasPrefix(args[0], "__") {
+		return args
+	}
+	if cmd, _, err := root.Find([]string{args[0]}); err == nil && cmd != root {
+		return args
+	}
+	for _, c := range root.Commands() {
+		if c.Name() != "box" {
+			continue
+		}
+		if sub, _, err := c.Find([]string{args[0]}); err == nil && sub != nil && sub != c {
+			return append([]string{"box"}, args...)
+		}
+	}
+	return args
+}
+
+// groupCmd is a parent command that prints help with no arguments (or "help")
+// and exits 2 on unknown subcommands.
+func groupCmd(use, groupID, short string) *cobra.Command {
+	return &cobra.Command{
+		Use:     use,
+		GroupID: groupID,
+		Short:   short,
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 0 || (len(args) == 1 && args[0] == "help") {
+				return nil
+			}
+			return fmt.Errorf("unknown command %q for %q", args[0], cmd.CommandPath())
+		},
+		RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
 }
 
 func rootCmd() *cobra.Command {
 	root := &cobra.Command{
-		Use:   "cradle",
-		Short: "Disk-backed VMs under Cloud Hypervisor, behind a closed-by-default proxy",
+		Use:     "cradle",
+		Version: version.String(),
+		Short:   "Disk-backed VMs under Cloud Hypervisor, behind a closed-by-default proxy",
 		Long: `Disk-backed VMs under Cloud Hypervisor, behind a closed-by-default proxy.
 
 A box is in one network, and its network's routes say what it can reach:
-  cradle network new dev
+  cradle network create dev
   cradle attach dev direct
-  cradle new web --network dev --start
+  cradle box create web --network dev --start
 
-The CLI talks to the daemon on $CRADLE_SOCKET (default /run/cradle/cradle.sock).
+The CLI talks to the daemon on $CRADLE_SOCKET (default: /run/cradle/cradle.sock).
 The daemon keeps state in /var/lib/cradle, and box disks as zvols
 under the ZFS dataset $CRADLE_ZFS (e.g. rpool/cradle).`,
 		SilenceErrors: true,
 		// Arguments and flags are checked before this runs: past it, an
 		// error is the command's own, not a reason to print its usage.
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			if err := cmd.ValidateFlagGroups(); err != nil {
+				return usageErr(err)
+			}
 			cmd.SilenceUsage = true
 			return checkContext(cmd)
 		},
 	}
+	root.SetVersionTemplate("{{.Version}}\n")
+	root.Flags().BoolP("version", "V", false, "Print the release and commit")
 	root.AddGroup(
 		&cobra.Group{ID: "box", Title: "Boxes:"},
 		&cobra.Group{ID: "network", Title: "Networks and services:"},
 		&cobra.Group{ID: "access", Title: "Access:"},
 		&cobra.Group{ID: "host", Title: "Run by the host's units:"},
 	)
-	root.AddCommand(boxCmds()...)
+	root.AddCommand(boxCmd(), routeCmd(), pruneCmd())
 	root.AddCommand(objectCmds()...)
-	root.AddCommand(exportCmds()...)
 	root.AddCommand(contextCmd())
 	root.AddCommand(tokenCmd(), grantCmd(), credentialCmd(), secretCmd(), requestCmd())
 	root.AddCommand(hostCmds()...)
@@ -115,7 +203,7 @@ endpoint's ports, grants and connections to boxes on
 			for _, s := range endpoints {
 				e, err := proxyplugin.ParseEndpoint(s)
 				if err != nil {
-					return err
+					return usageErr(err)
 				}
 				d.Endpoints = append(d.Endpoints, e)
 			}
@@ -123,18 +211,23 @@ endpoint's ports, grants and connections to boxes on
 		},
 	}
 	f := daemonCmd.Flags()
-	f.StringVar(&d.Group, "group", "", "let this group use the API socket, like the docker group (root only if empty)")
-	f.StringArrayVar(&endpoints, "endpoint", nil, "serve exposed ports at <name>=https://<domain>[:<port>]; box b's port p answers at p.b.<domain> (repeatable; the first is the default)")
-	f.StringToStringVar(&d.LinkGroups, "link-group", nil, "let a group, that of the endpoint's proxy, use its socket, as <endpoint>=<group> (repeatable; root only without it)")
-	f.StringVar(&d.Pages, "pages", "", "the endpoint with the page for approving requests and the admin panel on its root domain (none without it)")
-	f.StringVar(&d.MetricsAddr, "metrics-addr", "", "listen address for Prometheus /metrics (e.g. 127.0.0.1:9100; disabled if empty)")
+	f.StringVar(&d.Group, "group", "", "Allow this group to use the API socket, like the docker group (default: root only)")
+	f.StringArrayVar(&endpoints, "endpoint", nil, "Serve exposed ports at <name>=https://<domain>[:<port>]; box b's port p answers at p.b.<domain> (repeatable; first is default)")
+	f.StringToStringVar(&d.LinkGroups, "link-group", nil, "Allow a group, that of the endpoint's proxy, to use its socket, as <endpoint>=<group> (repeatable; default: root only)")
+	f.StringVar(&d.Pages, "pages", "", "Endpoint serving the approval page and admin panel on its root domain (default: none)")
+	f.StringVar(&d.MetricsAddr, "metrics-addr", "", "Listen address for Prometheus /metrics, such as 127.0.0.1:9100 (default: disabled)")
 
 	return []*cobra.Command{daemonCmd, {
-		Use:       "run (start|stop|reload) <kind> <name>",
-		GroupID:   "host",
-		Short:     "Start or stop one object; run by the units the daemon writes",
-		Long:      "Starts or stops one object, or gives a running router its new routes. A box runs in the foreground.",
-		Args:      cobra.ExactArgs(3),
+		Use:     "run (start|stop|reload) <kind> <name>",
+		GroupID: "host",
+		Short:   "Start or stop one object; run by the units the daemon writes",
+		Long:    "Starts or stops one object, or gives a running router its new routes. A box runs in the foreground.",
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(args) > 0 && !slices.Contains([]string{"start", "stop", "reload"}, args[0]) {
+				return fmt.Errorf("unknown verb %q for %q (to run a command in a box, use cradle box run)", args[0], cmd.CommandPath())
+			}
+			return cobra.ExactArgs(3)(cmd, args)
+		},
 		ValidArgs: []string{"start", "stop", "reload"},
 		RunE:      func(_ *cobra.Command, args []string) error { return runUnit(args) },
 	}, {
@@ -535,6 +628,6 @@ func printExposed(e api.Exposed) {
 		fmt.Println()
 	}
 	if len(bare) > 0 {
-		fmt.Printf("make a token with: cradle token create --endpoint %s <box> [<pname>]\n", strings.Join(slices.Sorted(maps.Keys(bare)), ","))
+		fmt.Fprintf(os.Stderr, "Create a token with: cradle token create --endpoint %s <box> [<port-name>]\n", strings.Join(slices.Sorted(maps.Keys(bare)), ","))
 	}
 }

@@ -337,6 +337,7 @@ func TestSecrets(t *testing.T) {
 
 	// Another tenant's secret is another one.
 	mustCall(t, h, "POST", "/v1/tenants/acme", nil, nil)
+	mustCall(t, h, "DELETE", "/v1/objects/network/default.acme", nil, nil)
 	if err := refused(t, s, "POST", service+"api.acme", uses); !strings.Contains(err, "no secret key.acme") {
 		t.Error(err)
 	}
@@ -517,6 +518,15 @@ func TestTenants(t *testing.T) {
 	if mustCall(t, h, "GET", "/v1/tenants", nil, &all); !slices.Equal(all, []string{"default", "lab"}) {
 		t.Errorf("tenants %v", all)
 	}
+	var nets []api.Object
+	mustCall(t, h, "GET", "/v1/objects/network?tenant=lab", nil, &nets)
+	if len(nets) != 1 || nets[0].Name != "default.lab" || len(nets[0].Settings) != 0 {
+		t.Errorf("starter networks for lab: %+v", nets)
+	}
+	if got := refused(t, s, "DELETE", "/v1/tenants/lab", nil); got != "tenant lab has network default.lab" {
+		t.Errorf("got %q", got)
+	}
+	mustCall(t, h, "DELETE", "/v1/objects/network/default.lab", nil, nil)
 	if err := credentials(s).Set(credential.Scope{Tenant: "lab"}, "key", []byte("x")); err != nil {
 		t.Fatal(err)
 	}

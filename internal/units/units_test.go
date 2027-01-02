@@ -218,3 +218,45 @@ func TestBrokenPortalUnit(t *testing.T) {
 		t.Errorf("%s still exists: %v", u, err)
 	}
 }
+
+func TestProcessStateWebAndDefaultHost(t *testing.T) {
+	c, probs := conf.Build([]conf.Object{{
+		Kind: conf.KindService, Name: "gh.acme",
+		Settings: []conf.Setting{{Key: "Type", Value: "web"}, {Key: "Secret", Value: "secret:gh"}},
+	}}, conf.ServiceType{
+		Name:     "web",
+		Settings: []conf.TypeSetting{{Key: "Secret", File: true}},
+		Process: func(s map[string]string) (conf.Process, error) {
+			return conf.Process{
+				Program:         "cradle-github",
+				Args:            []string{"-client-id", "abc"},
+				Files:           map[string]string{"-client-secret-file": s["Secret"]},
+				StateFlag:       "-state-dir",
+				WebFlag:         "-web-socket",
+				DefaultHostFlag: "-host",
+				OwnDNS:          true,
+			}, nil
+		},
+	})
+	if len(probs) > 0 {
+		t.Fatal(probs)
+	}
+	o := Generate(c, probs, "/bin/cradle")
+	got := o.Files["cradle-service@gh.acme.service"]
+	for _, want := range []string{
+		"ExecStart=/bin/cradle-github -client-id abc -client-secret-file %d/client-secret-file -host gh.cyac.internal -state-dir /var/lib/cradle-service/gh.acme -web-socket /run/cradle-service/gh.acme/web.sock",
+		"LoadCredential=client-secret-file:/var/lib/cradle/secrets/acme/gh",
+		"StateDirectory=cradle-service/gh.acme",
+		"StateDirectoryMode=0700",
+		"RuntimeDirectory=cradle-service/gh.acme",
+		"RuntimeDirectoryMode=0700",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("unit missing %q:\n%s", want, got)
+		}
+	}
+	drop := o.Files["cradle-service@gh.acme.service.d/50-cradle.conf"]
+	if strings.Contains(drop, "/etc/resolv.conf") {
+		t.Errorf("OwnDNS service drop-in should not bind-mount /etc/resolv.conf:\n%s", drop)
+	}
+}

@@ -300,12 +300,12 @@ func finishReseed(st box.Store, b *box.Record) error {
 //   - w.Image is the same name, but now resolves to another image (see
 //     moved), unless the disk is kept as above. pinned is then w.Image
 //     pinned to that image, for the reseed to pull.
-//   - `cradle reseed` asked for it (see MarkReseed): if the name now
+//   - `cradle box reseed` asked for it (see MarkReseed): if the name now
 //     resolves to another image, or always with --force. Unlike a start,
 //     it waits for the registry, fails if it can't reach it, and
 //     overrides keep.
 //
-// While b.FillFrom is set, only `cradle reseed --force --destructive` does:
+// While b.FillFrom is set, only `cradle box reseed --force --destructive` does:
 // another reseed would destroy the disk the volumes still fill from.
 func reseedWhy(ctx context.Context, st box.Store, name string, w conf.Workload, b *box.Record) (why, pinned string, err error) {
 	if w.Image == "" {
@@ -315,7 +315,7 @@ func reseedWhy(ctx context.Context, st box.Store, name string, w conf.Workload, 
 	mark := strings.TrimSpace(string(asked))
 	switch {
 	case mark == "destructive" || mark == "force" && b.FillFrom == "":
-		return "cradle reseed --force", "", nil
+		return "cradle box reseed --force", "", nil
 	case b.FillFrom != "":
 		box.Logf(ctx, "not checking whether to reseed %s: its previous disk still holds data not yet copied to its volumes", name)
 		return "", "", nil
@@ -328,7 +328,7 @@ func reseedWhy(ctx context.Context, st box.Store, name string, w conf.Workload, 
 			box.Logf(ctx, "%s still resolves to %s; not reseeding %s", w.Image, id, name)
 			return "", "", os.Remove(reseedPath(st, name))
 		}
-		return fmt.Sprintf("cradle reseed: %s now resolves to %s", w.Image, id), "", nil
+		return fmt.Sprintf("cradle box reseed: %s now resolves to %s", w.Image, id), "", nil
 	case !errors.Is(err, os.ErrNotExist):
 		return "", "", err
 	}
@@ -342,7 +342,7 @@ func reseedWhy(ctx context.Context, st box.Store, name string, w conf.Workload, 
 		if w.Root == "keep" {
 			reason = "Root=keep"
 		}
-		box.Logf(ctx, "Image= changed from %s to %s, but %s keeps its disk (%s); `cradle reseed --force %s` replaces it",
+		box.Logf(ctx, "Image= changed from %s to %s, but %s keeps its disk (%s); `cradle box reseed --force %s` replaces it",
 			b.Image, w.Image, name, reason, name)
 		return "", "", nil
 	case w.Image != b.Image:
@@ -413,7 +413,7 @@ func (r *Runner) MarkReseed(name string, req api.Reseed) error {
 		case req.Destructive:
 			mark = "destructive"
 		case b.FillFrom != "":
-			return fmt.Errorf("the old disk of %s still holds data not yet copied to its volumes; `cradle reseed --force --destructive %s` discards it", name, name)
+			return fmt.Errorf("the old disk of %s still holds data not yet copied to its volumes; `cradle box reseed --force --destructive %s` discards it", name, name)
 		case req.Force:
 			mark = "force"
 		}

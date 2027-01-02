@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/makethisright/cradle/internal/api"
 	"github.com/makethisright/cradle/internal/conf"
@@ -118,7 +119,12 @@ func testPanel(t *testing.T, who admins) (*objects.Objects, *boxes.Boxes, http.H
 	}
 	bx.Report("web.default", api.State{Phase: api.Stopping, Op: api.OpCleanup, Error: "<b>boom</b>"})
 	mux := http.NewServeMux()
-	New(objs, &firewall.Firewall{Objects: objs}, objs, bx, who, secrets, creds, echo, wireguard.Type).Routes(nil, mux)
+	files := fstest.MapFS{
+		"panel.html": {Data: []byte("<!doctype html><title>panel</title>")},
+		"panel.js":   {Data: []byte("console.log('panel');")},
+		"panel.css":  {Data: []byte("body{}")},
+	}
+	New(objs, &firewall.Firewall{Objects: objs}, objs, bx, who, secrets, creds, echo, wireguard.Type).WithFiles(files).Routes(nil, mux)
 	return objs, bx, mux
 }
 
@@ -145,6 +151,7 @@ func TestGraph(t *testing.T) {
 		Nodes: []*Node{
 			{ID: "box:other.acme", Kind: "box", Name: "other", Status: "stopped", Detail: got.Nodes[0].Detail, Settings: []api.Setting{{Key: "Image", Value: "i"}, {Key: "Network", Value: "dev"}}, Actions: []string{"start", "edit", "remove"}},
 			{ID: "network:dev.acme", Kind: "network", Name: "dev", Detail: "sealed", Actions: []string{"route"}},
+			{ID: "network:default.acme", Kind: "network", Name: "default", Detail: "sealed", Actions: []string{"route"}},
 			{ID: "service:direct.acme", Kind: "service", Name: "direct", Detail: "internet", Route: "default", Direct: true},
 		},
 		Edges: []*Edge{{From: "box:other.acme", To: "network:dev.acme", Kind: edgeMember}},
@@ -171,6 +178,7 @@ func TestGraph(t *testing.T) {
 		"endpoint:gone":              {},
 		"endpoint:local":             {},
 		"box:web.default":            {"", "stopping: cleaning up", "<b>boom</b> Box doesn't respond."},
+		"network:default.default":    {"sealed", "", ""},
 		"network:dev.default":        {"", "", ""},
 		"service:api.default":        {"echo", "running", "No route to up.com."},
 		"service:direct.default":     {"internet", "", ""},
@@ -210,7 +218,7 @@ func TestGraphWithoutStates(t *testing.T) {
 	objs.States = func(...string) ([]string, error) { return nil, errors.New("no bus") }
 	bx.Describe(func([]api.Box) error { return errors.New("boom") })
 	g := graphOf(t, h, "default")
-	if len(g.Problems) != 2 || len(g.Nodes) != 9 {
+	if len(g.Problems) != 2 || len(g.Nodes) != 10 {
 		t.Errorf("%s", must(json.Marshal(g)))
 	}
 	if web := g.Nodes[slices.IndexFunc(g.Nodes, func(n *Node) bool { return n.ID == "box:web.default" })]; !slices.Contains(web.Actions, actionStop) {
@@ -245,6 +253,15 @@ func TestAccess(t *testing.T) {
 	}
 	if csp := get(acme, "").Header().Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'self';") || strings.Contains(csp, "unsafe") {
 		t.Errorf("CSP %q", csp)
+	}
+
+	// Without panel files, asset routes return 404.
+	noFiles := http.NewServeMux()
+	New(nil, nil, nil, nil, admins{"acme"}, nil, nil).WithFiles(nil).Routes(nil, noFiles)
+	for _, p := range []string{"", "/panel.js", "/panel.css"} {
+		if w := get(noFiles, p); w.Code != http.StatusNotFound {
+			t.Errorf("without files %q: %d, want 404", p, w.Code)
+		}
 	}
 }
 

@@ -19,6 +19,7 @@ import (
 
 	"github.com/makethisright/cradle/internal/applog"
 	"github.com/makethisright/cradle/internal/localca"
+	"github.com/makethisright/cradle/internal/pages"
 	"github.com/makethisright/cradle/internal/proxy"
 	"github.com/makethisright/cradle/internal/proxy/auth"
 	"github.com/makethisright/cradle/internal/proxy/auth/token"
@@ -97,6 +98,9 @@ func serve(o serveOptions) error {
 		return err
 	}
 	applog.Setup()
+	if err := pages.LoadDefault(); err != nil {
+		return fmt.Errorf("loading pages: %w", err)
+	}
 	sessions, err := auth.LoadSessions(filepath.Join(o.State, "session.key"))
 	if err != nil {
 		return err

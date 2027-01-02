@@ -1,6 +1,7 @@
 package box
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -109,7 +110,7 @@ func (s Store) Receive(name, disk string, r io.Reader) error {
 // Reidentify removes SSH host keys (when newKeys) and /etc/hostname +
 // /etc/hosts (when hostname still equals oldHost) on the workload's root disk.
 func (s Store) Reidentify(name, oldHost string, newKeys bool) error {
-	return s.mounted(name, func(dirs []string) error {
+	return s.mounted(context.Background(), name, func(dirs []string) error {
 		root, err := os.OpenRoot(dirs[0])
 		if err != nil {
 			return err

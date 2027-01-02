@@ -469,6 +469,8 @@ esac
 `)
 	write(filepath.Join(bin, "mount"), "#!/bin/sh\n")
 	write(filepath.Join(bin, "umount"), "#!/bin/sh\n")
+	write(filepath.Join(bin, "debugfs"), "#!/bin/sh\n")
+	write(filepath.Join(bin, "e2fsck"), "#!/bin/sh\n")
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	oldDev := box.DevDir
 	box.DevDir = dev

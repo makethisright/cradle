@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -88,7 +89,8 @@ func TestApproveInBrowser(t *testing.T) {
 		}
 		return out
 	}
-	daemonAPI, pages := (&server.Server{Objects: objs, Boxes: bx, Run: rn, Plugins: []core.Plugin{px, requests, panel.New(objs, fw, objs, bx, px, nil, nil)}}).Handlers()
+	panelFiles := fstest.MapFS{"panel.html": {Data: []byte("<!doctype html><title>panel</title>")}}
+	daemonAPI, pages := (&server.Server{Objects: objs, Boxes: bx, Run: rn, Plugins: []core.Plugin{px, requests, panel.New(objs, fw, objs, bx, px, nil, nil).WithFiles(panelFiles)}}).Handlers()
 	go requests.Run(t.Context())
 	ln := must(net.Listen("unix", filepath.Join(dir, "link")))
 	t.Cleanup(func() { ln.Close() })

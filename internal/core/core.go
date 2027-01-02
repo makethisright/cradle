@@ -36,8 +36,8 @@ type Objects interface {
 
 // Change is a change of the objects and rules. The rules to a box go with it.
 type Change struct {
-	Version                   int64 // of the State that it is based on; 0: any
-	AddTenants, RemoveTenants []string
+	Version                   int64         // of the State that it is based on; 0: any
+	AddTenants, RemoveTenants []string      // each added tenant also starts with a sealed DefaultNetwork
 	Put                       []conf.Object // new ones, and new settings of others
 	Remove                    []conf.Key
 	Purge                     bool // also destroy the disks of the removed boxes, and what plugins have for them

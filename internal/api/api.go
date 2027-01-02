@@ -11,7 +11,7 @@
 // applied to the host before the daemon answers.
 //
 //	GET    /v1/tenants                     → []string
-//	POST   /v1/tenants/{name}
+//	POST   /v1/tenants/{name}              also creates its sealed default network
 //	DELETE /v1/tenants/{name}
 //	GET    /v1/objects/{kind}[?tenant=<t>] → []Object
 //	GET    /v1/objects/{kind}/{name}       → Object
@@ -30,7 +30,7 @@
 //	POST   /v1/boxes/{name}/restart  systemctl restart cradle-box@<name>
 //	PUT    /v1/boxes/{name}/route    Expose → Exposed
 //	DELETE /v1/boxes/{name}/route[?port=<p>...][&endpoint=<e>...]
-//	POST   /v1/boxes/{name}/exec     Exec, then 101 and raw terminal bytes both ways
+//	POST   /v1/boxes/{name}/exec     Exec, then 101: raw input to server, framed output and exit status from server
 //	POST   /v1/boxes/{name}/console  101, then the console log's tail and new output; input goes to the console
 //	POST   /v1/boxes/{name}/reseed   Reseed; restarts the box if it runs
 //	POST   /v1/boxes/{name}/prepare  → NDJSON stream of Prepare updates while readying disks, for `cradle run` (root only)
@@ -366,9 +366,6 @@ type Exec struct {
 	Cols uint16   `json:"cols,omitempty"`
 	Term string   `json:"term,omitempty"` // the client's $TERM
 }
-
-// ExecUpgrade is the Upgrade token for the exec stream.
-const ExecUpgrade = "cradle-exec"
 
 // ConsoleUpgrade is the Upgrade token for the console stream.
 const ConsoleUpgrade = "cradle-console"

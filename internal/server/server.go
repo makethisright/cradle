@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -263,9 +264,14 @@ func (s *Server) command(name string, args []string, root bool, term string) (*e
 }
 
 // exec runs a command on a pty in the box, then switches the connection to
-// raw terminal bytes in both directions until the command exits.
-// TODO: window resizes after start, exit status.
+// raw terminal input from the client and framed output plus exit status from
+// the server.
+// TODO: window resizes after start.
 func (s *Server) exec(w http.ResponseWriter, r *http.Request) {
+	if !strings.EqualFold(strings.TrimSpace(r.Header.Get("Upgrade")), api.ExecUpgrade) {
+		httpapi.Reply(w, nil, fmt.Errorf("upgrade %q required", api.ExecUpgrade))
+		return
+	}
 	var req api.Exec
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		httpapi.Reply(w, nil, err)
@@ -302,15 +308,47 @@ func (s *Server) exec(w http.ResponseWriter, r *http.Request) {
 			cmd.Process.Kill()
 		}
 	}()
-	_, copyErr := io.Copy(conn, tty) // command output; ends when the command exits
+	var writeErr error
+	p := make([]byte, 32<<10)
+	for {
+		n, rerr := tty.Read(p)
+		if n > 0 {
+			if writeErr = api.WriteExecData(conn, p[:n]); writeErr != nil {
+				break
+			}
+		}
+		if rerr != nil {
+			if !errors.Is(rerr, syscall.EIO) {
+				writeErr = rerr
+			}
+			break
+		}
+	}
 	outDone.Store(true)
-	conn.Close()
-	<-inDone
-	if copyErr != nil && !errors.Is(copyErr, syscall.EIO) {
+	if writeErr != nil {
 		cmd.Process.Kill()
 	}
 	err = cmd.Wait()
-	slog.Info("exec ended", "box", name, "pid", cmd.Process.Pid, "err", err)
+	code := exitStatus(cmd.ProcessState)
+	if writeErr == nil {
+		_ = api.WriteExecExit(conn, code)
+	}
+	conn.Close()
+	<-inDone
+	slog.Info("exec ended", "box", name, "pid", cmd.Process.Pid, "code", code, "err", err)
+}
+
+func exitStatus(ps *os.ProcessState) int {
+	if ps == nil {
+		return 1
+	}
+	if ws, ok := ps.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+		return 128 + int(ws.Signal())
+	}
+	if code := ps.ExitCode(); code >= 0 {
+		return code
+	}
+	return 1
 }
 
 // upgrade takes over the connection and answers 101 with token.

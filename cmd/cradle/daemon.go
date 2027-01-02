@@ -27,6 +27,7 @@ import (
 	"github.com/makethisright/cradle/internal/export"
 	"github.com/makethisright/cradle/internal/mcp"
 	"github.com/makethisright/cradle/internal/metrics"
+	"github.com/makethisright/cradle/internal/pages"
 	"github.com/makethisright/cradle/internal/panel"
 	"github.com/makethisright/cradle/internal/portal"
 	"github.com/makethisright/cradle/internal/proxy/auth"
@@ -36,6 +37,7 @@ import (
 	"github.com/makethisright/cradle/internal/run"
 	"github.com/makethisright/cradle/internal/secret"
 	"github.com/makethisright/cradle/internal/server"
+	"github.com/makethisright/cradle/internal/serviceweb"
 	"github.com/makethisright/cradle/internal/state"
 	"github.com/makethisright/cradle/internal/units"
 	"github.com/makethisright/cradle/internal/version"
@@ -103,12 +105,13 @@ func daemonPlugins() []fx.Option {
 		plugin(metrics.New),
 		fx.Invoke(serveMetrics),
 		fx.Options(
-			fx.Provide(openGrants, newProxy, func(p *proxyplugin.Plugin) (mcp.Approvers, panel.Admins) { return p, p }),
+			fx.Provide(openGrants, newProxy, func(p *proxyplugin.Plugin) (mcp.Approvers, panel.Admins, serviceweb.Openers) { return p, p, p }),
 			plugin(func(p *proxyplugin.Plugin) *proxyplugin.Plugin { return p }),
 			fx.Invoke(serveLinks),
 		),
 		fx.Options(fx.Provide(openRequests), plugin(newMCP)),
 		plugin(newPanel),
+		plugin(newServiceWeb),
 		plugin(newExport),
 	}
 }
@@ -126,6 +129,9 @@ func daemon(o daemonOptions) error {
 		return errNoDataset
 	}
 	applog.Setup()
+	if err := pages.LoadDefault(); err != nil {
+		return fmt.Errorf("loading pages: %w", err)
+	}
 	lockFile, err := lock(stateDir)
 	if err != nil {
 		return err
@@ -427,7 +433,23 @@ type panelIn struct {
 }
 
 func newPanel(in panelIn) *panel.Plugin {
-	return panel.New(in.Objects, in.Firewall, in.Services, in.Boxes, in.Admins, in.Secrets, in.Creds, serviceTypes...).WithPortals(in.Portals)
+	p := panel.New(in.Objects, in.Firewall, in.Services, in.Boxes, in.Admins, in.Secrets, in.Creds, serviceTypes...).
+		WithPortals(in.Portals)
+	if fsys := pages.PanelFS(); fsys != nil {
+		p.WithFiles(fsys)
+	}
+	return p
+}
+
+type serviceWebIn struct {
+	fx.In
+
+	Objects core.Objects
+	Openers serviceweb.Openers `optional:"true"`
+}
+
+func newServiceWeb(in serviceWebIn) *serviceweb.Plugin {
+	return serviceweb.New(in.Objects, in.Openers)
 }
 
 type exportIn struct {

@@ -12,27 +12,23 @@ import (
 
 // requestCmd is `cradle request`.
 func requestCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:     "request",
-		GroupID: "access",
-		Short:   "Decide on the access that boxes request",
-		Long: `Decides on the DNS names that boxes request for their networks. Approving
+	cmd := groupCmd("request", "access", "Decide on the access that boxes request")
+	cmd.Long = `Decides on the DNS names that boxes request for their networks. Approving
 adds the routes as cradle attach does, for every box of the network.
 
 People can also approve in a browser, with a token from
-cradle token create --allow approve.`,
-	}
-	cmd.AddCommand(requestLsCmd(),
-		decideCmd("approve", "Give a network the names that one of its boxes requested"),
+cradle token create --allow approve.`
+	cmd.AddCommand(requestListCmd(),
+		decideCmd("approve", "Approve a request and add the requested routes"),
 		decideCmd("deny", "Deny a request"))
 	return cmd
 }
 
-func requestLsCmd() *cobra.Command {
+func requestListCmd() *cobra.Command {
 	var in tenants
 	cmd := &cobra.Command{
-		Use:   "ls [--tenant <tenant> | -A]",
-		Short: "List the requests, newest first (default: the context's)",
+		Use:   "list [--tenant <tenant> | -A]",
+		Short: "List access requests, newest first",
 		Args:  cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
 			q, err := in.query()
@@ -59,12 +55,12 @@ func requestLsCmd() *cobra.Command {
 // printRequest shows r. The box wrote its reason.
 func printRequest(r api.Request) {
 	line := func(s string) string { return strings.Join(strings.Fields(printable(s)), " ") }
-	fmt.Printf("#%d  %s  box %s  %s\n", r.ID, r.Status, shortName(r.Box), r.Created.Local().Format("2006-01-02 15:04"))
+	fmt.Printf("#%d  %s  box %s  %s\n", r.ID, r.Status, shortName(r.Box), r.Created.UTC().Format("2006-01-02T15:04:05Z"))
 	fmt.Printf("  names: %s\n", strings.Join(r.Names, " "))
 	fmt.Printf("  route: network %s, service %s\n", shortName(r.Network), shortName(r.Service))
 	fmt.Printf("  reason: %q\n", line(r.Reason))
 	if r.By != "" {
-		fmt.Printf("  %s by: %s, %s\n", r.Status, line(r.By), r.Decided.Local().Format("2006-01-02 15:04"))
+		fmt.Printf("  %s by: %s, %s\n", r.Status, line(r.By), r.Decided.UTC().Format("2006-01-02T15:04:05Z"))
 	}
 	if r.Note != "" {
 		fmt.Printf("  note: %q\n", line(r.Note))
@@ -83,7 +79,7 @@ func decideCmd(verb, short string) *cobra.Command {
 		RunE: func(_ *cobra.Command, args []string) error {
 			id := strings.TrimPrefix(args[0], "#")
 			if _, err := strconv.ParseInt(id, 10, 64); err != nil {
-				return fmt.Errorf("bad request id %q", args[0])
+				return usageErr(fmt.Errorf("invalid request id %q", args[0]))
 			}
 			var r api.Request
 			if err := apiClient().Do("POST", "/v1/requests/"+id+"/"+verb, nil, &r); err != nil {

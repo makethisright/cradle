@@ -18,21 +18,19 @@ import (
 
 // secretCmd is `cradle secret`.
 func secretCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use: "secret", GroupID: "access", Short: "Manage the secrets that services use",
-		Long: `Manages secrets used by services. Where a service takes a file, such as
+	cmd := groupCmd("secret", "access", "Manage service secrets")
+	cmd.Long = `Manages secrets used by services. Where a service takes a file, such as
 --value-file, secret:<secret> refers to the secret in the service's tenant.
-Boxes don't receive secrets; they use credentials instead.`,
-		Example: `  cradle secret set nanogpt
-  cradle service new nanogpt --type inject --upstream https://nano-gpt.com/api/v1 \
-    --scheme Bearer --value-file secret:nanogpt`,
-	}
+Boxes do not receive secrets; they use credentials instead.`
+	cmd.Example = `  cradle secret set nanogpt
+  cradle service create nanogpt --type inject --upstream https://nano-gpt.com/api/v1 \
+    --scheme Bearer --value-file secret:nanogpt`
 	path := func(arg string) string { return "/v1/secrets/" + url.PathEscape(boxName(arg)) }
 
 	var in tenants
-	ls := &cobra.Command{
-		Use:   "ls [--tenant <tenant> | -A]",
-		Short: "List secrets (default: the context's), without their values",
+	list := &cobra.Command{
+		Use:   "list [--tenant <tenant> | -A]",
+		Short: "List secrets without their values",
 		Args:  cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
 			q, err := in.query()
@@ -50,17 +48,17 @@ Boxes don't receive secrets; they use credentials instead.`,
 				for _, name := range s.Services {
 					services = append(services, shortName(name))
 				}
-				fmt.Fprintf(w, "%s\t%s\t%s\n", shortName(s.Name), s.Modified.Local().Format("2006-01-02 15:04"), strings.Join(services, ", "))
+				fmt.Fprintf(w, "%s\t%s\t%s\n", shortName(s.Name), s.Modified.UTC().Format("2006-01-02T15:04:05Z"), strings.Join(services, ", "))
 			}
 			return w.Flush()
 		},
 	}
-	in.flags(ls)
+	in.flags(list)
 
 	set := &cobra.Command{
 		Use:   "set <secret> [<file>]",
-		Short: "Store a secret, and restart the services that use it",
-		Long: `Stores <file> as <secret>, or reads stdin if no file is given. On a terminal,
+		Short: "Set a secret and restart services that use it",
+		Long: `Sets <secret> from <file>, or reads stdin if no file is given. On a terminal,
 prompts for a single-line value without echoing it. A trailing line break is
 stripped.`,
 		Args: cobra.RangeArgs(1, 2),
@@ -79,9 +77,9 @@ stripped.`,
 		},
 	}
 
-	rm := &cobra.Command{
-		Use:               "rm <secret>",
-		Short:             "Remove a secret that no service uses",
+	unset := &cobra.Command{
+		Use:               "unset <secret>",
+		Short:             "Unset a secret that no service uses",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeSecret,
 		RunE: func(_ *cobra.Command, args []string) error {
@@ -89,7 +87,7 @@ stripped.`,
 		},
 	}
 
-	cmd.AddCommand(ls, set, rm)
+	cmd.AddCommand(list, set, unset)
 	return cmd
 }
 

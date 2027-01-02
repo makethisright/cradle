@@ -335,13 +335,17 @@ func TestGrants(t *testing.T) {
 // can't be removed.
 func TestRemove(t *testing.T) {
 	d := newDaemon(t, "local=https://x.test")
+	removeAcme := core.Change{
+		Remove:        []conf.Key{{Kind: conf.KindNetwork, Name: "default.acme"}},
+		RemoveTenants: []string{"acme"},
+	}
 	d.change(core.Change{AddTenants: []string{"acme"}})
 	acme := d.grant("oidc:alice", api.Allow{Tenant: "acme"})[0]
-	if _, err := d.objects.Apply(core.Change{RemoveTenants: []string{"acme"}}); err == nil || !strings.Contains(err.Error(), "oidc:alice") {
+	if _, err := d.objects.Apply(removeAcme); err == nil || !strings.Contains(err.Error(), "oidc:alice") {
 		t.Errorf("removed a tenant with a grant: %v", err)
 	}
 	d.must("DELETE", "/v1/grants/"+itoa(acme.ID), nil, nil)
-	d.change(core.Change{RemoveTenants: []string{"acme"}})
+	d.change(removeAcme)
 
 	// Expired tokens/grants do not block tenant removal and are swept on remove.
 	d.change(core.Change{AddTenants: []string{"acme"}})
@@ -350,7 +354,7 @@ func TestRemove(t *testing.T) {
 	if err := d.grants.ExpireToken(tok.ID, time.Now().Add(-time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	d.change(core.Change{RemoveTenants: []string{"acme"}})
+	d.change(removeAcme)
 	if toks, gs, err := d.grants.List(); err != nil || len(toks) != 0 || len(gs) != 0 {
 		t.Errorf("expired tenant grants left behind: toks=%+v gs=%+v err=%v", toks, gs, err)
 	}
@@ -660,5 +664,47 @@ func TestApprover(t *testing.T) {
 	}
 	if got, want := ask(of(admin)), "map[] map[acme:token:"+itoa(admin.ID)+"] <nil>"; got != want {
 		t.Errorf("%q, want %q", got, want)
+	}
+}
+
+func TestTenantOpeners(t *testing.T) {
+	d := newDaemon(t, "local=https://x.test", "public=https://y.test")
+	d.change(core.Change{AddTenants: []string{"acme"}})
+
+	tenantTok := d.token(api.Allow{Tenant: "default"})
+	boxTok := d.token(api.Allow{Box: "a.default"})
+	otherEndpointTok := d.token(api.Allow{Tenant: "default", Endpoints: []string{"public"}})
+	adminTok := d.token(api.Allow{Tenant: "default", Action: api.Admin})
+	expiredTok := d.token(api.Allow{Tenant: "default"})
+	d.must("POST", "/v1/tokens/"+itoa(expiredTok.ID)+"/expire", api.Expire{}, nil)
+	d.grant("oidc-group:dev", api.Allow{Tenant: "acme"})
+
+	src := d.Sources(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		by, err := d.TenantOpeners(r)
+		fmt.Fprint(w, by, err)
+	}))["local"]
+	of := func(t api.Token) auth.Identity { return auth.Identity{ID: token.Identity(t.Secret)} }
+	ask := func(who ...auth.Identity) string {
+		t.Helper()
+		conn, err := src.Pages(t.Context(), who)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := &http.Client{Transport: &http.Transport{DisableKeepAlives: true, DialContext: func(context.Context, string, string) (net.Conn, error) { return conn, nil }}}
+		resp, err := c.Get("http://x.test/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		return string(body)
+	}
+
+	alice := auth.Identity{ID: "oidc:alice", Groups: []string{"oidc-group:dev"}}
+	if got, want := ask(of(tenantTok), alice), "map[acme:oidc:alice default:token:"+itoa(tenantTok.ID)+"] <nil>"; got != want {
+		t.Errorf("tenant grants: got %s, want %s", got, want)
+	}
+	if got, want := ask(of(boxTok), of(otherEndpointTok), of(adminTok), of(expiredTok)), "map[] <nil>"; got != want {
+		t.Errorf("non-tenant-open grants: got %s, want %s", got, want)
 	}
 }

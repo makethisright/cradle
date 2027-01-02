@@ -11,8 +11,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: canidae-solutions/lix-quick-install-action@8ccd1622179c3881955a55d538670c43e4e22c06 # v5.0.0
-      # Builds the packages so a stale vendorHash fails here, not on a host.
-      - run: nix build --no-link --print-build-logs .#cradle
+      # Builds the packages so a stale vendorHash or pages build fails here, not on a host.
+      - run: nix build --no-link --print-build-logs .#cradle .#pages .#default
       # The rest runs via the flake's app outputs using the flake's Go toolchain and nixpkgs tools.
       - name: gofmt
         run: nix run .#gofmt

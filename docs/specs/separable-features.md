@@ -204,7 +204,7 @@ fx.New(
 	fx.Provide(objects.New, firewall.New, boxes.New, server.New),
 
 	fx.Provide(proxyplugin.New),
-	fx.Provide(func(p *proxyplugin.Plugin) (mcp.Approvers, panel.Admins) { return p, p }),
+	fx.Provide(func(p *proxyplugin.Plugin) (mcp.Approvers, panel.Admins, serviceweb.Openers) { return p, p, p }),
 	fx.Provide(mcp.New),
 	fx.Provide(credential.New),
 	fx.Provide(func(p *credential.Plugin) panel.Credentials { return p }),
@@ -212,13 +212,14 @@ fx.New(
 	fx.Provide(func(p *secret.Plugin) panel.Secrets { return p }),
 	fx.Provide(metrics.New),
 	fx.Provide(panel.New),
+	fx.Provide(serviceweb.New),
 	fx.Provide(export.New),
 
 	fx.Invoke(func(*server.Server) {}),
 )
 ```
 
-If one plugin needs something of another, it defines an interface for it, and the chain connects the two. `mcp.Approvers`, `panel.Admins`, `panel.Secrets`, `panel.Credentials` and `export.Part` are the only ones so far.
+If one plugin needs something of another, it defines an interface for it, and the chain connects the two. `mcp.Approvers`, `panel.Admins`, `panel.Secrets`, `panel.Credentials`, `serviceweb.Openers` and `export.Part` are the only ones so far.
 
 To remove a plugin, delete its package, its command file, and its lines in the chain and in `rootCmd`.
 
@@ -247,6 +248,10 @@ type Process struct {
 	Hosts    []string          // that it connects to, to report missing routes
 	NetAdmin bool              // grants CAP_NET_ADMIN and AF_NETLINK instead of CAP_NET_BIND_SERVICE
 	OwnDNS   bool              // queries the default gateway directly, so its drop-in omits BindReadOnlyPaths= for /etc/resolv.conf
+
+	StateFlag       string // flag that gets the path of a StateDirectory=, if set
+	WebFlag         string // flag that gets the path of a Unix socket for web pages, in a RuntimeDirectory=, if set
+	DefaultHostFlag string // flag that gets <service>.cyac.internal, if set
 }
 ```
 
@@ -255,7 +260,7 @@ A type is a package below `internal/servicetype` that imports only `conf`. The r
 | The core | Does |
 | :--- | :--- |
 | `conf` | Checks that required settings exist, that files are absolute paths or secrets, and that there are no other settings. |
-| `units` | Writes `cradle-service@<service>` with the sandbox, the capability to use port 80 (or `CAP_NET_ADMIN` with `NetAdmin`), and a credential for each file. The namespace, the resolver (omitted when `OwnDNS` is set) and the routes are the same as for a `Unit=`. |
+| `units` | Writes `cradle-service@<service>` with the sandbox, the capability to use port 80 (or `CAP_NET_ADMIN` with `NetAdmin`), a credential for each file, and the directories for `StateFlag` and `WebFlag`. The namespace, the resolver (omitted when `OwnDNS` is set) and the routes are the same as for a `Unit=`. |
 | `objects` | Restarts the process if the settings change it. |
 | `server` | Reports the hosts that no route of the service leads to. |
 | `cmd/cradle` | Makes a flag of each setting, such as `--value-file` for `ValueFile`. |
@@ -263,6 +268,8 @@ A type is a package below `internal/servicetype` that imports only `conf`. The r
 To add a type, write its package, and add it to `serviceTypes` in `cmd/cradle`. If a type is removed, services that have it can't be used, and show that. Others aren't affected.
 
 A type can also be an exit by setting `Exit` on `ServiceType`, with `Stop` and `NetAdmin` on `Process` (such as `wireguard`). A process with `Stop` is a oneshot: systemd retries it, and `objects` doesn't wait for it. Setting `OwnDNS` on `Process` omits the `/etc/resolv.conf` mount from the drop-in (such as `inject`). On `TypeSetting`, `Multiline` tells the admin panel to use a multi-line input, and `CheckFile` lets the `secret` plugin validate secrets used for that setting.
+
+A process with `StateFlag` keeps files in `/var/lib/cradle-service/<service>.<tenant>`, which `serviceweb` deletes with the service. One with `WebFlag` serves HTTP on `/run/cradle-service/<service>.<tenant>/web.sock`, and `serviceweb` forwards requests to it (such as `github`). `DefaultHostFlag` is for a process that must know the name that boxes call it by, such as for its certificate.
 
 ### `mcp`
 
@@ -314,6 +321,7 @@ A later split into a service cuts between the MCP server and the calls to `Firew
 | `credential` | `Boxes.Image` and `Boxes.AddFiles`. It observes changes to delete the credentials of boxes that are purged, and to refuse the removal of a tenant that has some. |
 | `secret` | Uses `Services.RestartService` when updating a secret. Observes changes to reject services referencing missing secrets or secrets that fail `TypeSetting.CheckFile`, and to block removing tenants that still have secrets. `conf` resolves `secret:<name>` to the file path. |
 | `panel` | Uses `Objects.Load`, `Boxes.List`, and `Services.ServiceUnits` to build the graph; `Firewall.Set` for routes; `Objects.Apply` for boxes and prefab services; and `Boxes.Start`, `Stop`, `Restart`, `Command`, and `Services.RestartService` for unit actions and the box shell. `panel.Admins` authenticates visitors, and `panel.Secrets` manages secrets (without it, the panel can't change services or secrets). `panel.Credentials` manages the credentials of boxes. `cmd/cradle` passes the service types. |
+| `serviceweb` | `Objects.Load` to find a service with `WebFlag`. It forwards `/__cradle/services/<service>.<tenant>/` on the pages endpoint to the service's socket, with the visitor in `X-Cradle-User`. `serviceweb.Openers` authenticates visitors, who need an `open` grant for the whole tenant. It observes changes to delete the state directories of services that are removed, after the change is saved, because the service runs until then. |
 | `metrics` | `Objects.Load` for the boxes' memory settings, `Boxes.Metrics`, `Boxes.Describe`, and the balloon. |
 | `export` | `Objects` for the box with its rules, `Boxes.Export` and `Boxes.Import`, and a list of `export.Part` for what other plugins have. The chain fills the list. So far, only `credential` is a part. |
 
