@@ -17,6 +17,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -506,8 +507,11 @@ func Run(uds string, args []string) (int, error) {
 		return 0, err
 	}
 	defer ws.Close()
-	start := ExecMessage{Type: "start", Args: args, Term: os.Getenv("TERM")}
 	fd := int(os.Stdin.Fd())
+	winch := make(chan os.Signal, 1)
+	signal.Notify(winch, syscall.SIGWINCH)
+	defer signal.Stop(winch)
+	start := ExecMessage{Type: "start", Args: args, Term: os.Getenv("TERM")}
 	if w, h, err := term.GetSize(fd); err == nil {
 		start.Cols, start.Rows = uint16(w), uint16(h)
 	}
@@ -518,6 +522,22 @@ func Run(uds string, args []string) (int, error) {
 	if err := ws.WriteControl(start); err != nil {
 		return 0, err
 	}
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		for {
+			select {
+			case <-done:
+				return
+			case <-winch:
+				if w, h, err := term.GetSize(fd); err == nil {
+					if err := ws.WriteControl(ExecMessage{Type: "resize", Cols: uint16(w), Rows: uint16(h)}); err != nil {
+						return
+					}
+				}
+			}
+		}
+	}()
 	go func() {
 		buf := make([]byte, 32<<10)
 		for {

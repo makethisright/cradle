@@ -10,9 +10,13 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/creack/pty"
 )
 
 func TestWriteNetConfig(t *testing.T) {
@@ -361,4 +365,75 @@ func TestWatchPressure(t *testing.T) {
 			t.Fatalf("WatchPressure = %v, want unknown level error", err)
 		}
 	})
+}
+
+func TestRunResize(t *testing.T) {
+	if uds := os.Getenv("CRADLE_TEST_RUN_UDS"); uds != "" {
+		code, err := Run(uds, []string{"/bin/sh"})
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		if code != 0 {
+			t.Fatalf("exit code = %d, want 0", code)
+		}
+		return
+	}
+
+	started := make(chan ExecMessage, 1)
+	resized := make(chan ExecMessage, 1)
+	uds := startFakeVMM(t, ExecHandler(func(ws *WSConn) {
+		defer ws.Close()
+		_, start, err := ws.ReadFrame()
+		if err != nil || start == nil || start.Type != "start" {
+			return
+		}
+		started <- *start
+		for {
+			_, ctrl, err := ws.ReadFrame()
+			if err != nil {
+				return
+			}
+			if ctrl != nil && ctrl.Type == "resize" {
+				resized <- *ctrl
+				code := 0
+				_ = ws.WriteControl(ExecMessage{Type: "exit", Code: &code})
+				return
+			}
+		}
+	}))
+
+	cmd := exec.Command(os.Args[0], "-test.run=^TestRunResize$")
+	cmd.Env = append(os.Environ(), "CRADLE_TEST_RUN_UDS="+uds)
+	master, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: 80, Rows: 24})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { master.Close() })
+	go io.Copy(io.Discard, master)
+
+	select {
+	case msg := <-started:
+		if msg.Cols != 80 || msg.Rows != 24 {
+			t.Fatalf("start size = %dx%d, want 80x24", msg.Cols, msg.Rows)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for start")
+	}
+
+	if err := pty.Setsize(master, &pty.Winsize{Cols: 120, Rows: 40}); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case msg := <-resized:
+		if msg.Cols != 120 || msg.Rows != 40 {
+			t.Fatalf("resize = %dx%d, want 120x40", msg.Cols, msg.Rows)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for resize")
+	}
+
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("child exited with %v", err)
+	}
 }
