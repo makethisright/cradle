@@ -47,8 +47,8 @@ func tokenCmd() *cobra.Command {
 It expires in ` + defaultExpiry + ` unless --expires says otherwise. cradle grant add
 adds more grants to it.
 
-With --allow approve, the token opens no hosts. Whoever holds it can approve
-and deny access requests from boxes of the tenant (default: the context's).
+With --allow approve, the token opens no hosts. Whoever holds it can approve,
+deny, and revoke access requests from boxes of the tenant (default: the context's).
 With --allow admin, they can use the tenant's admin panel instead.
 Do not store either in a box.`,
 		Args:              cobra.MaximumNArgs(2),

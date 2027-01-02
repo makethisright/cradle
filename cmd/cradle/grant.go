@@ -104,7 +104,7 @@ one named port of it. <identity> is token:<id>, or <method>:<who> as a sign-in
 method of cradle-proxy names it. If the grant already exists, it gets the new
 expiry. Grants to a token end with the token at the latest.
 
-With --allow approve, <identity> can approve and deny access requests from
+With --allow approve, <identity> can approve, deny, and revoke access requests from
 boxes of the tenant (default: the context's). With --allow admin, they can
 use the tenant's admin panel.`,
 		Args:              cobra.RangeArgs(1, 3),

@@ -11,7 +11,7 @@
   - `--group`: the API socket's group.
 - **CLI commands** talk to `$CRADLE_SOCKET` (default `/run/cradle/cradle.sock`).
 - `cradle box start` and `cradle box stop` call `systemctl start|stop cradle-box@<name>.<tenant>`. `cradle box kill` ends the VM first, and then calls `systemctl stop`.
-- `cradle box run` and `cradle box console` upgrade the HTTP connection to a raw terminal stream.
+- `cradle box run` upgrades the HTTP connection to a framed terminal stream (`cradle-exec-v2`); `cradle box console` upgrades to a raw stream.
 - Unit logs appear in `journalctl -u cradle-box@<name>.<tenant>`; daemon API logs appear in `journalctl -u cradle`.
 - `cradle completion bash|zsh|fish|powershell` queries the daemon socket for live completions.
 
@@ -49,7 +49,7 @@ cradle box unexpose web                     # remove all ports
 - Images may declare default ports with `cyac.nullvoid.space/expose.<name>=<port>` labels, read at seed time and exposed when `cradle box expose <box>` is run with no ports given. Passing `<port-name>=<port>` arguments exposes only those ports (plus any already exposed).
 - `--public` opens the specified ports to anyone. The proxy still strips its own credentials there. Running `expose` again without `--public` makes a port private.
 - `/__cradle/` belongs to the proxy on every host, public ones included: nothing under it reaches a box. A private host answers its sign-in handoff there and **404** for the rest.
-- The root domain serves a splash page at `/`, sign-in at `/__cradle/login`, [access requests](networking-and-services.md#access-requests) at `/__cradle/requests` and the [admin panel](admin-panel.md) at `/__cradle/panel` if it is the endpoint of `--pages`, `/ca.crt` on port **80** in local-CA mode, and **404** elsewhere.
+- The root domain serves a splash page at `/`, sign-in at `/__cradle/login`, [access requests](networking-and-services.md#access-requests) at `/__cradle/requests`, the [admin panel](admin-panel.md) at `/__cradle/panel`, and service web UIs at `/__cradle/services/<service>.<tenant>/` if it is the endpoint of `--pages`, `/ca.crt` on port **80** in local-CA mode, and **404** elsewhere.
 
 ### Timeouts, Security Headers, and Error Pages
 

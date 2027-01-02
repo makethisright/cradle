@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/google/go-containerregistry/pkg/crane"
 	"github.com/google/go-containerregistry/pkg/name"
@@ -44,14 +45,14 @@ func (s Store) Reseed(ctx context.Context, b *Record, sizeBytes int64) error {
 		s.Destroy(b.Name, next)
 		return err
 	}
-	keys, err := readHostKeysExt4(device(root))
+	keys, err := readHostKeysExt4(ctx, device(root))
 	if err != nil {
 		s.Destroy(b.Name, next)
 		return err
 	}
 	if len(keys) > 0 {
 		Logf(ctx, "carrying the SSH host keys over to %s", nextVol)
-		if err := s.mounted(b.Name, func(dirs []string) error { return writeHostKeys(dirs[0], keys) },
+		if err := s.mounted(ctx, b.Name, func(dirs []string) error { return writeHostKeys(dirs[0], keys) },
 			mount{device(nextVol), "rw"}); err != nil {
 			s.Destroy(b.Name, next)
 			return err
@@ -118,22 +119,71 @@ func ResolveID(ctx context.Context, ref string) (id, pinned string, err error) {
 	return cfg.String(), r.Context().Digest(digest.String()).String(), nil
 }
 
+const (
+	e2fsckTimeout  = 60 * time.Second
+	debugfsTimeout = 30 * time.Second
+	maxToolStderr  = 64 << 10
+)
+
+type limitBuffer struct {
+	buf bytes.Buffer
+	max int
+}
+
+func (b *limitBuffer) Write(p []byte) (int, error) {
+	if rem := b.max - b.buf.Len(); rem > 0 {
+		if len(p) > rem {
+			b.buf.Write(p[:rem])
+		} else {
+			b.buf.Write(p)
+		}
+	}
+	return len(p), nil
+}
+
 type mount struct{ dev, opts string }
+
+func isReadOnly(opts string) bool {
+	return slices.Contains(strings.Split(opts, ","), "ro")
+}
 
 // mountOpts adds ext4 safety options to opts: errors=continue overrides any
 // superblock panic-on-error flag, nodev/nosuid/noexec restrict special files,
-// and noload avoids journal replay on read-only mounts.
+// and noload avoids kernel journal replay on read-only mounts (mounted replays
+// the journal in userspace via e2fsck -p -E journal_only first).
 func mountOpts(opts string) string {
 	out := opts + ",errors=continue,nodev,nosuid,noexec"
-	if slices.Contains(strings.Split(opts, ","), "ro") {
+	if isReadOnly(opts) {
 		out += ",noload"
 	}
 	return out
 }
 
+// replayJournal replays an ext4 journal in userspace before reading a disk
+// with debugfs or mounting it with ro,noload.
+func replayJournal(ctx context.Context, dev string) error {
+	tctx, cancel := context.WithTimeout(ctx, e2fsckTimeout)
+	defer cancel()
+	c := exec.CommandContext(tctx, "e2fsck", "-p", "-E", "journal_only", dev)
+	out := &limitBuffer{max: maxToolStderr}
+	c.Stdout = out
+	c.Stderr = out
+	if err := c.Run(); err != nil {
+		if tctx.Err() != nil {
+			return fmt.Errorf("e2fsck journal replay %s: %w", dev, tctx.Err())
+		}
+		var ee *exec.ExitError
+		if errors.As(err, &ee) && ee.ExitCode() == 1 {
+			return nil
+		}
+		return fmt.Errorf("e2fsck journal replay %s: %w: %s", dev, err, strings.TrimSpace(out.buf.String()))
+	}
+	return nil
+}
+
 // mounted mounts each of ms as ext4 on a dir of its own under <dir>/tmp,
 // calls fn with those dirs, and unmounts them again.
-func (s Store) mounted(name string, fn func(dirs []string) error, ms ...mount) error {
+func (s Store) mounted(ctx context.Context, name string, fn func(dirs []string) error, ms ...mount) error {
 	if err := os.MkdirAll(s.tmp(), 0o700); err != nil {
 		return err
 	}
@@ -146,6 +196,11 @@ func (s Store) mounted(name string, fn func(dirs []string) error, ms ...mount) e
 	defer os.Remove(dir)
 	var dirs []string
 	for i, m := range ms {
+		if isReadOnly(m.opts) {
+			if err := replayJournal(ctx, m.dev); err != nil {
+				return err
+			}
+		}
 		d := filepath.Join(dir, strconv.Itoa(i))
 		if err := os.Mkdir(d, 0o700); err != nil {
 			return err
@@ -181,14 +236,17 @@ type debugfsEntry struct {
 // readHostKeysExt4 reads /etc/ssh/ssh_host_* regular files from an ext4
 // block device in userspace via debugfs, without mounting it in the host
 // kernel.
-func readHostKeysExt4(dev string) ([]hostKey, error) {
+func readHostKeysExt4(ctx context.Context, dev string) ([]hostKey, error) {
+	if err := replayJournal(ctx, dev); err != nil {
+		return nil, err
+	}
 	for _, dir := range []string{"/etc", "/etc/ssh"} {
-		ok, err := debugfsIsDir(dev, dir)
+		ok, err := debugfsIsDir(ctx, dev, dir)
 		if err != nil || !ok {
 			return nil, err
 		}
 	}
-	out, errMsg, err := runDebugFS(dev, "ls -p /etc/ssh", 1<<20)
+	out, errMsg, err := runDebugFS(ctx, dev, "ls -p /etc/ssh", 1<<20)
 	if err != nil {
 		return nil, err
 	}
@@ -198,7 +256,7 @@ func readHostKeysExt4(dev string) ([]hostKey, error) {
 	entries := parseHostKeyEntries(string(out))
 	var keys []hostKey
 	for _, e := range entries {
-		data, errMsg, err := runDebugFS(dev, fmt.Sprintf("cat <%d>", e.inode), maxHostKeySize+1)
+		data, errMsg, err := runDebugFS(ctx, dev, fmt.Sprintf("cat <%d>", e.inode), maxHostKeySize+1)
 		if err != nil {
 			return nil, err
 		}
@@ -217,8 +275,8 @@ func readHostKeysExt4(dev string) ([]hostKey, error) {
 	return keys, nil
 }
 
-func debugfsIsDir(dev, path string) (bool, error) {
-	out, errMsg, err := runDebugFS(dev, "stat "+path, 64<<10)
+func debugfsIsDir(ctx context.Context, dev, path string) (bool, error) {
+	out, errMsg, err := runDebugFS(ctx, dev, "stat "+path, 64<<10)
 	if err != nil {
 		return false, err
 	}
@@ -228,13 +286,16 @@ func debugfsIsDir(dev, path string) (bool, error) {
 		}
 		return false, fmt.Errorf("debugfs stat %s on %s: %s", path, dev, errMsg)
 	}
-	return strings.Contains(string(out), "Type: directory"), nil
+	first, _, _ := strings.Cut(string(out), "\n")
+	return strings.Contains(first, "Type: directory"), nil
 }
 
-func runDebugFS(dev, command string, maxOut int64) (stdout []byte, errMsg string, err error) {
-	c := exec.Command("debugfs", "-R", command, dev)
-	var stderr bytes.Buffer
-	c.Stderr = &stderr
+func runDebugFS(ctx context.Context, dev, command string, maxOut int64) (stdout []byte, errMsg string, err error) {
+	tctx, cancel := context.WithTimeout(ctx, debugfsTimeout)
+	defer cancel()
+	c := exec.CommandContext(tctx, "debugfs", "-R", command, dev)
+	stderr := &limitBuffer{max: maxToolStderr}
+	c.Stderr = stderr
 	outPipe, err := c.StdoutPipe()
 	if err != nil {
 		return nil, "", err
@@ -243,10 +304,13 @@ func runDebugFS(dev, command string, maxOut int64) (stdout []byte, errMsg string
 		return nil, "", err
 	}
 	data, readErr := io.ReadAll(io.LimitReader(outPipe, maxOut))
-	if int64(len(data)) == maxOut {
+	if int64(len(data)) == maxOut && tctx.Err() == nil {
 		_ = c.Process.Kill()
 	}
 	waitErr := c.Wait()
+	if tctx.Err() != nil {
+		return nil, "", fmt.Errorf("debugfs %s: %w", dev, tctx.Err())
+	}
 	if readErr != nil {
 		return nil, "", readErr
 	}
@@ -254,9 +318,9 @@ func runDebugFS(dev, command string, maxOut int64) (stdout []byte, errMsg string
 		return data, "", nil
 	}
 	if waitErr != nil {
-		return nil, "", fmt.Errorf("debugfs %s: %w: %s", dev, waitErr, strings.TrimSpace(stderr.String()))
+		return nil, "", fmt.Errorf("debugfs %s: %w: %s", dev, waitErr, strings.TrimSpace(stderr.buf.String()))
 	}
-	return data, stripDebugFSBanner(stderr.String()), nil
+	return data, stripDebugFSBanner(stderr.buf.String()), nil
 }
 
 func stripDebugFSBanner(s string) string {

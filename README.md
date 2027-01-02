@@ -77,7 +77,7 @@ The pipeline from settings to running box uses one package per stage. `conf`, `u
 | `internal/server`, `internal/api`, `internal/httpapi`, `internal/client` | Daemon Unix socket API, and client. |
 | `internal/agent`, `cmd/cradle-init` | Static VM PID 1, initramfs builder, and vsock exec/proxy agent. |
 | `cmd/cradle`, `cmd/cradle-proxy`, `cmd/cradle-inject`, `cmd/cradle-github`, `cmd/cradle-wg` | CLI and daemon, the proxy and its relay, and what a service's units can run: header-injecting and GitHub OAuth proxies, and WireGuard setup. |
-| `flake.nix`, `nix/` | Nix packages (`cradle`, `guest-kernel`) and NixOS module. |
+| `flake.nix`, `nix/` | Nix packages (`default`, `cradle`, `pages`, `guest-kernel`) and NixOS module. |
 
 ## Versions
 

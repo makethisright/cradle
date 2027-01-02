@@ -426,6 +426,6 @@ cradle context sets the active tenant.`
 			}
 			return nil
 		},
-	}, each("create", "Create a tenant", "POST"), each("delete", "Delete an empty tenant", "DELETE"))
+	}, each("create", "Create a tenant", "POST"), each("delete", "Delete an empty tenant (remove its default network first)", "DELETE"))
 	return cmd
 }

@@ -3,7 +3,7 @@
 ## Host Requirements
 
 - Linux with systemd, root privileges, and a ZFS pool (`$CRADLE_ZFS`, for example `rpool/cradle`).
-- Tools on `PATH`: `ip` (`iproute2`), `nft`, `mount` and `umount`, `cp`, `zfs`, `mkfs.ext4`, `dumpe2fs`, `e2fsck`, `resize2fs`, GNU `tar`, `sysctl` (`procps`), and `wg` (for `cradle-wg`).
+- Tools on `PATH`: `ip` (`iproute2`), `nft`, `mount` and `umount`, `cp`, `zfs`, `mkfs.ext4`, `dumpe2fs`, `debugfs`, `e2fsck`, `resize2fs`, GNU `tar`, `sysctl` (`procps`), and `wg` (for `cradle-wg`).
 - CA certificates (for example `/etc/ssl/certs/ca-certificates.crt`), for pulling images and for `cradle-inject` and `cradle-github` with `https` upstreams.
 - For boxes: `/dev/kvm`, `cloud-hypervisor`, `/var/lib/cradle/vmlinux`, and `cradle-init`.
 - `cradle` loads `cradle-init` from `$CRADLE_INIT`, or from the directory containing `cradle`.
@@ -142,7 +142,7 @@ To release (`.github/workflows/release.yml`):
 
 ## Testing Status
 
-CI (`.github/workflows/go.yml`) builds `.#cradle` and runs `gofmt`, `go vet`, `go test`, `staticcheck`, and `deadcode` (warning annotations, non-failing) on every pull request and push to `main`. `go test` checks golden outputs for `internal/units` and `internal/render`, and validates rendered nftables scripts with `nft -c` when `nft` and user namespaces are available.
+CI (`.github/workflows/go.yml`) builds `.#cradle`, `.#pages`, and `.#default` and runs `gofmt`, `go vet`, `go test`, `staticcheck`, and `deadcode` (warning annotations, non-failing) on every pull request and push to `main`. `go test` checks golden outputs for `internal/units` and `internal/render`, and validates rendered nftables scripts with `nft -c` when `nft` and user namespaces are available.
 
 ### Tested
 
